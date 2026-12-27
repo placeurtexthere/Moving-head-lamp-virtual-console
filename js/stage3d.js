@@ -8,7 +8,7 @@ import { MH_COLORS, MAX_FIXTURES } from './config.js';
 import { state, fixtures, ensureFixtureStates, getActiveFixture } from './state.js';
 import { getGoboForSlot, drawGoboPatternById } from './gobos.js';
 import { opticalAtlas, initGpuOptics, ensureAtlasForCount, getAtlasTile } from './optics.js';
-import { scheduleSave } from './persistence.js';
+import { scheduleSave, registerBeforeSaveHook } from './persistence.js';
 
 export const DEFAULT_CAMERA_FOV = 48;
 export const DEFAULT_CAMERA_MODE = 'stage';
@@ -50,6 +50,20 @@ let brickTex, targetTex;
 let sharedFixtureAssets = null;
 const goboMiniTextures = [];
 
+// Volumetric rendering pipeline state (24-bit RGBA8 linear depth occlusion + optional 0.65x turbo buffer)
+let volRT = null;
+let volDepthRT = null;
+let volDepthMat = null;
+let volCompositeScene = null;
+let volCompositeCam = null;
+let volCompositeMat = null;
+let lastCssW = 1280;
+let lastCssH = 720;
+let freeCamCanvas = null;
+let pointerLocked = false;
+const tmpClearColor = new THREE.Color();
+const tmpDrawBufSize = new THREE.Vector2();
+
 const spectator = {
   pos: new THREE.Vector3(0, 1.68, 3.8),
   yaw: 0,
@@ -59,6 +73,12 @@ const spectator = {
   lastX: 0,
   lastY: 0,
   bound: false
+};
+
+const flyby = {
+  pos: new THREE.Vector3(3.4, 2.8, 4.6),
+  yaw: 0.52,
+  pitch: -0.22
 };
 
 function createBrickTexture() {
@@ -102,6 +122,190 @@ function createParticleTexture() {
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
+}
+
+function createGlareTexture() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  const cx = 64, cy = 64;
+
+  // Soft exponential radial halo
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, 62);
+  halo.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  halo.addColorStop(0.08, 'rgba(255,255,255,0.92)');
+  halo.addColorStop(0.22, 'rgba(235,245,255,0.38)');
+  halo.addColorStop(0.48, 'rgba(200,225,255,0.11)');
+  halo.addColorStop(0.78, 'rgba(160,200,255,0.025)');
+  halo.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Subtle 6-point diffraction spikes
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 6; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 3);
+    const rg = ctx.createLinearGradient(0, 0, 56, 0);
+    rg.addColorStop(0.0, 'rgba(255,255,255,0.28)');
+    rg.addColorStop(0.35, 'rgba(220,238,255,0.10)');
+    rg.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.moveTo(0, -1.6);
+    ctx.lineTo(56, 0);
+    ctx.lineTo(0, 1.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Delicate horizontal anamorphic streak
+  const streak = ctx.createLinearGradient(-64, 0, 64, 0);
+  streak.addColorStop(0.0, 'rgba(0,0,0,0)');
+  streak.addColorStop(0.25, 'rgba(185,220,255,0.08)');
+  streak.addColorStop(0.5, 'rgba(255,255,255,0.34)');
+  streak.addColorStop(0.75, 'rgba(185,220,255,0.08)');
+  streak.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = streak;
+  ctx.fillRect(-64, -2.5, 128, 5);
+  ctx.restore();
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function resizeVolumetricBuffers(cssW, cssH) {
+  lastCssW = Math.max(1, cssW || lastCssW);
+  lastCssH = Math.max(1, cssH || lastCssH);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let fullW = Math.max(2, Math.floor(lastCssW * dpr));
+  let fullH = Math.max(2, Math.floor(lastCssH * dpr));
+  if (stage.renderer && typeof stage.renderer.getDrawingBufferSize === 'function') {
+    stage.renderer.getDrawingBufferSize(tmpDrawBufSize);
+    if (tmpDrawBufSize.x >= 2 && tmpDrawBufSize.y >= 2) {
+      fullW = Math.floor(tmpDrawBufSize.x);
+      fullH = Math.floor(tmpDrawBufSize.y);
+    }
+  }
+  const volScale = state.sim.volumetricHalfRes ? 0.65 : 1.0;
+  const volW = Math.max(2, Math.floor(fullW * volScale));
+  const volH = Math.max(2, Math.floor(fullH * volScale));
+
+  if (!volDepthRT || volDepthRT.width !== volW || volDepthRT.height !== volH) {
+    if (volDepthRT && typeof volDepthRT.dispose === 'function') {
+      volDepthRT.dispose();
+    }
+    volDepthRT = new THREE.WebGLRenderTarget(volW, volH, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      depthBuffer: true,
+      stencilBuffer: false,
+      generateMipmaps: false,
+      type: THREE.UnsignedByteType
+    });
+    volDepthRT.texture.colorSpace = THREE.NoColorSpace;
+    volDepthRT.texture.generateMipmaps = false;
+  }
+
+  if (!volRT) {
+    volRT = new THREE.WebGLRenderTarget(volW, volH, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      depthBuffer: true,
+      stencilBuffer: false,
+      generateMipmaps: false,
+      type: THREE.UnsignedByteType
+    });
+    volRT.texture.colorSpace = THREE.NoColorSpace;
+    volRT.texture.generateMipmaps = false;
+  } else if (volRT.width !== volW || volRT.height !== volH) {
+    volRT.setSize(volW, volH);
+  }
+  if (volCompositeMat && volCompositeMat.uniforms.uTexelSize) {
+    volCompositeMat.uniforms.uTexelSize.value.set(1.0 / volW, 1.0 / volH);
+  }
+}
+
+function initVolumetricPipeline(cssW, cssH) {
+  if (!volDepthMat) {
+    // 24-bit RGBA8 linear viewZ depth encoder (100% compatible with Zen/Firefox, Chrome, Safari, Edge)
+    volDepthMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCamFar: { value: 90.0 }
+      },
+      vertexShader: `
+        varying float vViewZ;
+        void main() {
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewZ = -mvPos.z;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uCamFar;
+        varying float vViewZ;
+        void main() {
+          float d = clamp(vViewZ / uCamFar, 0.0, 0.99999);
+          float r = floor(d * 255.0);
+          float rem1 = d * 255.0 - r;
+          float g = floor(rem1 * 255.0);
+          float rem2 = rem1 * 255.0 - g;
+          float b = floor(rem2 * 255.0);
+          gl_FragColor = vec4(r / 255.0, g / 255.0, b / 255.0, 1.0);
+        }
+      `,
+      side: THREE.FrontSide,
+      depthTest: true,
+      depthWrite: true
+    });
+  }
+  if (!volCompositeScene) {
+    volCompositeScene = new THREE.Scene();
+    volCompositeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    volCompositeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tVolumetric: { value: null },
+        uTexelSize:  { value: new THREE.Vector2(1 / 640, 1 / 360) }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tVolumetric;
+        uniform vec2 uTexelSize;
+        varying vec2 vUv;
+        void main() {
+          vec2 h = uTexelSize * 0.5;
+          vec3 col = texture2D(tVolumetric, vUv).rgb * 0.50;
+          col += texture2D(tVolumetric, vUv + vec2(-h.x, -h.y)).rgb * 0.125;
+          col += texture2D(tVolumetric, vUv + vec2( h.x, -h.y)).rgb * 0.125;
+          col += texture2D(tVolumetric, vUv + vec2(-h.x,  h.y)).rgb * 0.125;
+          col += texture2D(tVolumetric, vUv + vec2( h.x,  h.y)).rgb * 0.125;
+          float lum = max(col.r, max(col.g, col.b));
+          if (lum < 0.001) discard;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), volCompositeMat);
+    volCompositeScene.add(quad);
+  }
+  resizeVolumetricBuffers(cssW, cssH);
 }
 
 /**
@@ -216,7 +420,7 @@ function createSharedFixtureAssets() {
   const colorWheelMats = MH_COLORS.map(c => new THREE.MeshBasicMaterial({ color: c.hex, side: THREE.DoubleSide }));
   const goboWheelMats = goboMiniTextures.map(tex => new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
 
-  const coneGeo = new THREE.CylinderGeometry(1.0, 0.15, 1.0, 28, 1, false);
+  const coneGeo = new THREE.CylinderGeometry(1.0, 0.15, 1.0, 40, 1, false);
   coneGeo.rotateX(Math.PI / 2);
   coneGeo.translate(0, 0, 0.5);
 
@@ -253,6 +457,9 @@ function createSharedFixtureAssets() {
       housingMat, trimMat, darkMetalMat, dispGlowMat,
       reflectorMat, bulbMat, bladeMat, focusLensMat, prismMat,
       colorWheelMats, goboWheelMats
+    },
+    textures: {
+      glareTex: createGlareTexture()
     }
   };
 }
@@ -275,17 +482,31 @@ function createVolumetricBeamMaterial(tile) {
       uCamInside:    { value: 0.0 },
       uModelMat:     { value: new THREE.Matrix4() },
       uSteps:        { value: state.sim.volumetricSteps },
-      uTime:         { value: 0.0 }
+      uJitter:       { value: state.sim.volumetricJitter ? 1.0 : 0.0 },
+      uTime:         { value: 0.0 },
+      uDepthTex:     { value: null },
+      uViewportSize: { value: new THREE.Vector2(1280, 720) },
+      uCamNear:      { value: 0.05 },
+      uCamFar:       { value: 90.0 },
+      uHasDepth:     { value: 0.0 }
     },
     vertexShader: `
       varying vec3 vLocalPos;
+      varying float vViewZ;
       void main() {
         vLocalPos = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewZ = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: `
       uniform sampler2D uOpticalMap;
+      uniform sampler2D uDepthTex;
+      uniform vec2 uViewportSize;
+      uniform float uCamNear;
+      uniform float uCamFar;
+      uniform float uHasDepth;
       uniform vec4 uAtlasTile;
       uniform float uBeamLength;
       uniform float uTanHalfAngle;
@@ -300,8 +521,14 @@ function createVolumetricBeamMaterial(tile) {
       uniform float uCamInside;
       uniform mat4 uModelMat;
       uniform int uSteps;
+      uniform float uJitter;
       uniform float uTime;
       varying vec3 vLocalPos;
+      varying float vViewZ;
+
+      float ign(vec2 pix) {
+        return fract(52.9829189 * fract(dot(pix, vec2(0.06711056, 0.00583715))));
+      }
 
       float hazeWisp(vec3 wp) {
         vec3 q = wp * 0.72 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.17);
@@ -352,23 +579,38 @@ function createVolumetricBeamMaterial(tile) {
         vec2 hit = intersectCone(ro, rd);
         float tStart = uCamInside > 0.5 ? 0.0 : max(fragDist, hit.x);
         float tEnd = uCamInside > 0.5 ? fragDist : min(hit.y, tStart + uBeamLength);
+
+        // Per-pixel exact ray distance from 24-bit RGBA8 linear depth buffer
+        float sceneRayDist = 1e5;
+        if (uHasDepth > 0.5) {
+          vec2 screenUv = gl_FragCoord.xy / max(uViewportSize, vec2(1.0));
+          vec3 enc = texture2D(uDepthTex, clamp(screenUv, 0.001, 0.999)).rgb;
+          float normZ = enc.r + enc.g / 255.0 + enc.b / 65025.0;
+          if (normZ < 0.995) {
+            float viewZ = normZ * uCamFar;
+            sceneRayDist = viewZ * (fragDist / max(vViewZ, 1e-4));
+          }
+        }
+        tEnd = min(tEnd, sceneRayDist);
         if (tEnd <= tStart + 0.001) discard;
 
-        int steps = clamp(uSteps, 8, 36);
+        int steps = clamp(uSteps, 12, 40);
         float dt = (tEnd - tStart) / float(steps);
         vec3 accum = vec3(0.0);
 
         float invREnd = 1.0 / rEnd;
         float invBeamLen = 1.0 / uBeamLength;
-        vec3 p = ro + rd * (tStart + 0.5 * dt);
+        float jitter = uJitter > 0.5 ? (0.25 + 0.5 * ign(gl_FragCoord.xy)) : 0.5;
+        float tCur = tStart + jitter * dt;
+        vec3 p = ro + rd * tCur;
         vec3 pStep = rd * dt;
         vec3 wp = (uModelMat * vec4(p.x * invREnd, p.y * invREnd, p.z * invBeamLen, 1.0)).xyz;
         vec3 wpStep = (uModelMat * vec4(pStep.x * invREnd, pStep.y * invREnd, pStep.z * invBeamLen, 0.0)).xyz;
-        float hitLim = uHitDist + 0.05;
 
-        for (int i = 0; i < 36; i++) {
+        for (int i = 0; i < 40; i++) {
           if (i >= steps) break;
-          if (p.z >= 0.02 && p.z <= hitLim) {
+          float zMask = smoothstep(0.01, 0.12, p.z) * (1.0 - smoothstep(uHitDist - 0.10, uHitDist + 0.05, p.z));
+          if (zMask > 0.001) {
             float rAtZ = uR0 + p.z * uTanHalfAngle;
             float r2 = dot(p.xy, p.xy);
             if (r2 <= rAtZ * rAtZ) {
@@ -380,12 +622,14 @@ function createVolumetricBeamMaterial(tile) {
                 localUv.y = 1.0 - localUv.y;
                 vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
                 vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
-                float edgeSoft = 1.0 - smoothstep(0.88, 1.0, radial);
+                float edgeSoft = 1.0 - smoothstep(0.86, 1.0, radial);
                 float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
-                accum += sampleCol * atten * edgeSoft * hazeWisp(wp) * dt;
+                float depthFade = smoothstep(0.0, 0.14, sceneRayDist - tCur);
+                accum += sampleCol * atten * edgeSoft * zMask * depthFade * hazeWisp(wp) * dt;
               }
             }
           }
+          tCur += dt;
           p += pStep;
           wp += wpStep;
         }
@@ -399,6 +643,7 @@ function createVolumetricBeamMaterial(tile) {
     `,
     transparent: true,
     blending: THREE.AdditiveBlending,
+    depthTest: false,
     depthWrite: false,
     side: THREE.FrontSide
   });
@@ -520,13 +765,33 @@ function buildMH660Instance(idx) {
   const beamMesh = new THREE.Mesh(G.beamCone, beamMat);
   beamMesh.position.set(0, 0, FIXTURE_LENS_Z);
   beamMesh.frustumCulled = false;
+  beamMesh.layers.set(1);
   opticsGroup.add(beamMesh);
 
-  // Optional axis/ray helper
+  // Per-fixture camera-angle objective lens glare sprite (Layer 2: skipped in half-res depth pre-pass)
+  const glareMat = new THREE.SpriteMaterial({
+    map: sharedFixtureAssets.textures.glareTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false
+  });
+  const glareSprite = new THREE.Sprite(glareMat);
+  glareSprite.position.set(0, 0, FIXTURE_LENS_Z + 0.015);
+  glareSprite.visible = false;
+  glareSprite.layers.set(2);
+  opticsGroup.add(glareSprite);
+
+  // Optional axis/ray helper (Layer 2 overlay)
   const helperGroup = new THREE.Group();
   const axes = new THREE.AxesHelper(0.45);
   const lineMat = new THREE.LineBasicMaterial({ color: 0xff2222 });
   const helperLine = new THREE.Line(G.helperLine, lineMat);
+  helperGroup.layers.set(2);
+  axes.layers.set(2);
+  helperLine.layers.set(2);
   helperGroup.add(axes, helperLine);
   helperGroup.visible = state.env.helpersOn;
   opticsGroup.add(helperGroup);
@@ -536,7 +801,7 @@ function buildMH660Instance(idx) {
     headShell, lensMesh, lensMat,
     internalColorWheel, internalGoboWheel, internalPrism,
     internalFocusLens, internalShutterL, internalShutterR, internalBulb,
-    beamMesh, beamMat, helperGroup,
+    beamMesh, beamMat, glareSprite, glareMat, helperGroup,
     helperMats: [lineMat, axes.material],
     helperGeos: [axes.geometry]
   };
@@ -549,6 +814,7 @@ export function rebuildFixtures() {
   stage.fixtureMeshes.forEach(m => {
     if (m.lensMat && typeof m.lensMat.dispose === 'function') m.lensMat.dispose();
     if (m.beamMat && typeof m.beamMat.dispose === 'function') m.beamMat.dispose();
+    if (m.glareMat && typeof m.glareMat.dispose === 'function') m.glareMat.dispose();
     if (Array.isArray(m.helperMats)) {
       m.helperMats.forEach(hm => { if (hm && typeof hm.dispose === 'function') hm.dispose(); });
     }
@@ -598,6 +864,9 @@ export function initThreeJS() {
 
   stage.camera = new THREE.PerspectiveCamera(state.env.cameraFov || DEFAULT_CAMERA_FOV, container.clientWidth / container.clientHeight, 0.05, 90);
   stage.camera.position.set(3.8, 3.2, 5.4);
+  stage.camera.layers.enable(0);
+  stage.camera.layers.enable(1);
+  stage.camera.layers.enable(2);
 
   stage.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   stage.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -613,6 +882,15 @@ export function initThreeJS() {
   stage.controls.minDistance = 0.45;
   stage.controls.maxDistance = 28;
   stage.controls.update();
+  if (typeof stage.controls.addEventListener === 'function') {
+    stage.controls.addEventListener('end', () => {
+      if (stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') {
+        captureOrbitCamera();
+        scheduleSave();
+      }
+    });
+  }
+  registerBeforeSaveHook(captureActiveCameraState);
 
   initSpectatorControls(canvas);
 
@@ -633,8 +911,9 @@ export function initThreeJS() {
   }
   updateInternalGoboWheelTextures();
 
-  // Initialize GPU Optical Atlas & Shared MH-660 Asset Pool ONCE
+  // Initialize GPU Optical Atlas, Half-Res Volumetric Pipeline & Shared MH-660 Asset Pool ONCE
   initGpuOptics(stage.renderer);
+  initVolumetricPipeline(container.clientWidth, container.clientHeight);
   sharedFixtureAssets = createSharedFixtureAssets();
 
   stage.roomGroup = new THREE.Group(); stage.scene.add(stage.roomGroup);
@@ -653,6 +932,7 @@ export function initThreeJS() {
       stage.camera.aspect = w / h;
       stage.camera.updateProjectionMatrix();
       stage.renderer.setSize(w, h);
+      resizeVolumetricBuffers(w, h);
     }
   }).observe(container);
 }
@@ -690,6 +970,7 @@ export function rebuildRoomAndProps() {
   if (e.gridOn) {
     const grid = new THREE.GridHelper(Math.max(W, D), Math.round(Math.max(W, D)), 0x3b82f6, 0x262d3d);
     grid.position.y = 0.006; grid.material.transparent = true; grid.material.opacity = e.gridOpacity;
+    grid.layers.set(2);
     stage.roomGroup.add(grid);
   }
 
@@ -764,8 +1045,13 @@ export function rebuildRoomAndProps() {
     stage.humanGroup.add(body, head, legL, legR);
     stage.humanGroup.position.set(2.5, 0, -D / 2 + 2.4);
   }
-  stage.stageSurfaces = stage.roomGroup.children.filter(o => o.name === 'stageSurface');
-  stage.roomGroup.updateMatrixWorld(true);
+  stage.stageSurfaces = [
+    ...stage.roomGroup.children.filter(o => o.name === 'stageSurface'),
+    ...stage.djGroup.children,
+    ...stage.humanGroup.children,
+    ...stage.trussGroup.children
+  ];
+  stage.scene.updateMatrixWorld(true);
   clampSpectatorToRoom();
   applyFixtureMount();
 }
@@ -834,15 +1120,132 @@ function buildHazeParticles() {
     size: 0.24, map: createParticleTexture(), transparent: true, opacity: 0.42,
     blending: THREE.AdditiveBlending, depthWrite: false, color: 0xb8dcff
   }));
+  stage.particleSystem.layers.set(2);
   stage.scene.add(stage.particleSystem);
 }
 
 export function applySimulationVisuals() {
   if (stage.renderer) stage.renderer.toneMappingExposure = state.sim.exposure;
   const steps = Math.round(state.sim.volumetricSteps);
+  const jitter = state.sim.volumetricJitter ? 1.0 : 0.0;
   stage.fixtureMeshes.forEach(m => {
     if (m.beamMat && m.beamMat.uniforms.uSteps) m.beamMat.uniforms.uSteps.value = steps;
+    if (m.beamMat && m.beamMat.uniforms.uJitter) m.beamMat.uniforms.uJitter.value = jitter;
   });
+  resizeVolumetricBuffers(lastCssW, lastCssH);
+}
+
+/**
+ * Renders the 3D stage with exact 24-bit RGBA8 linear depth occlusion for volumetric beams:
+ * - Full-res default (3 passes: main 0+2 -> depthTex 0 -> beams 1 direct to main)
+ * - Optional 0.65x turbo mode (4 passes: main 0+2 -> depthTex 0 -> volRT 1 -> 5-tap tent composite)
+ * - Early exit (1 pass) during blackout or haze = 0
+ */
+export function renderStage() {
+  const renderer = stage.renderer;
+  const scene = stage.scene;
+  const cam = stage.camera;
+  if (!renderer || !scene || !cam) return;
+
+  // Pass 1: Main full-res MSAA canvas (Layer 0 opaque/stage + Layer 2 overlays/glare/particles)
+  cam.layers.set(0);
+  cam.layers.enable(2);
+  renderer.setRenderTarget(null);
+  renderer.autoClear = true;
+  renderer.render(scene, cam);
+
+  // Early exit when haze is off or no beam cones are visible (0 extra GPU passes!)
+  let hasVisibleBeam = false;
+  if (state.env.haze > 0.001) {
+    for (let i = 0; i < stage.fixtureMeshes.length; i++) {
+      if (stage.fixtureMeshes[i].beamMesh && stage.fixtureMeshes[i].beamMesh.visible) {
+        hasVisibleBeam = true;
+        break;
+      }
+    }
+  }
+  if (!hasVisibleBeam || !volDepthRT || !volDepthMat) {
+    cam.layers.enable(0);
+    cam.layers.enable(1);
+    cam.layers.enable(2);
+    return;
+  }
+
+  const useTurbo = Boolean(state.sim.volumetricHalfRes && volRT);
+  const targetScale = useTurbo ? 0.65 : 1.0;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let fullW = Math.max(2, Math.floor(lastCssW * dpr));
+  let fullH = Math.max(2, Math.floor(lastCssH * dpr));
+  if (typeof renderer.getDrawingBufferSize === 'function') {
+    renderer.getDrawingBufferSize(tmpDrawBufSize);
+    if (tmpDrawBufSize.x >= 2 && tmpDrawBufSize.y >= 2) {
+      fullW = Math.floor(tmpDrawBufSize.x);
+      fullH = Math.floor(tmpDrawBufSize.y);
+    }
+  }
+  const expW = Math.max(2, Math.floor(fullW * targetScale));
+  const expH = Math.max(2, Math.floor(fullH * targetScale));
+  if (volDepthRT.width !== expW || volDepthRT.height !== expH) {
+    resizeVolumetricBuffers(lastCssW, lastCssH);
+  }
+
+  renderer.getClearColor(tmpClearColor);
+  const prevAlpha = renderer.getClearAlpha();
+  const prevTM = renderer.toneMapping;
+
+  // Pass 2: 24-bit RGBA8 linear depth pre-pass into volDepthRT (Layer 0 solid occluders only)
+  renderer.toneMapping = THREE.NoToneMapping;
+  volDepthMat.uniforms.uCamFar.value = cam.far;
+  renderer.setRenderTarget(volDepthRT);
+  renderer.setClearColor(0xffffff, 1);
+  renderer.clear(true, true, false);
+  scene.overrideMaterial = volDepthMat;
+  cam.layers.set(0);
+  renderer.autoClear = false;
+  renderer.render(scene, cam);
+  scene.overrideMaterial = null;
+  renderer.toneMapping = prevTM;
+
+  // Bind exact linear depth texture & viewport dimensions onto every visible beam shader
+  const vpW = useTurbo ? volDepthRT.width : fullW;
+  const vpH = useTurbo ? volDepthRT.height : fullH;
+  for (let i = 0; i < stage.fixtureMeshes.length; i++) {
+    const m = stage.fixtureMeshes[i];
+    if (!m.beamMesh || !m.beamMesh.visible || !m.beamMat) continue;
+    const u = m.beamMat.uniforms;
+    u.uDepthTex.value = volDepthRT.texture;
+    u.uViewportSize.value.set(vpW, vpH);
+    u.uCamNear.value = cam.near;
+    u.uCamFar.value = cam.far;
+    u.uHasDepth.value = 1.0;
+  }
+
+  // Pass 3: Render Layer 1 volumetric cones with exact per-pixel depth occlusion
+  cam.layers.set(1);
+  if (!useTurbo) {
+    // Full-res direct additive blend onto main canvas (zero upsample blur)
+    renderer.setRenderTarget(null);
+    renderer.autoClear = false;
+    renderer.render(scene, cam);
+  } else {
+    // 0.65x turbo volumetric buffer + 5-tap tent composite
+    renderer.setRenderTarget(volRT);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+    renderer.render(scene, cam);
+
+    renderer.setRenderTarget(null);
+    volCompositeMat.uniforms.tVolumetric.value = volRT.texture;
+    volCompositeMat.uniforms.uTexelSize.value.set(1.0 / volRT.width, 1.0 / volRT.height);
+    renderer.render(volCompositeScene, volCompositeCam);
+  }
+
+  // Restore renderer state & camera layers
+  renderer.autoClear = true;
+  renderer.setClearColor(tmpClearColor, prevAlpha);
+  cam.layers.enable(0);
+  cam.layers.enable(1);
+  cam.layers.enable(2);
 }
 
 function clampSpectatorToRoom() {
@@ -854,11 +1257,69 @@ function clampSpectatorToRoom() {
   spectator.pos.z = Math.max(-halfD, Math.min(halfD, spectator.pos.z));
 }
 
+function clampFlybyToBounds() {
+  const e = state.env;
+  const maxX = e.width + 12;
+  const maxZ = e.depth + 12;
+  const maxY = Math.max(16, e.height + 6);
+  flyby.pos.x = Math.max(-maxX, Math.min(maxX, flyby.pos.x));
+  flyby.pos.y = Math.max(0.25, Math.min(maxY, flyby.pos.y));
+  flyby.pos.z = Math.max(-maxZ, Math.min(maxZ, flyby.pos.z));
+}
+
 function applySpectatorTransform() {
   if (!stage.camera) return;
   stage.camera.position.copy(spectator.pos);
   stage.camera.rotation.order = 'YXZ';
   stage.camera.rotation.set(spectator.pitch, spectator.yaw, 0);
+}
+
+function applyFlybyTransform() {
+  if (!stage.camera) return;
+  stage.camera.position.copy(flyby.pos);
+  stage.camera.rotation.order = 'YXZ';
+  stage.camera.rotation.set(flyby.pitch, flyby.yaw, 0);
+}
+
+function ensureCameraSavedObj() {
+  if (!state.env.cameraSaved || typeof state.env.cameraSaved !== 'object') {
+    state.env.cameraSaved = { orbit: null, spectator: null, flyby: null };
+  }
+  return state.env.cameraSaved;
+}
+
+function captureOrbitCamera() {
+  if (!stage.camera || !stage.controls) return;
+  const cs = ensureCameraSavedObj();
+  cs.orbit = {
+    pos: [stage.camera.position.x, stage.camera.position.y, stage.camera.position.z],
+    target: [stage.controls.target.x, stage.controls.target.y, stage.controls.target.z]
+  };
+}
+
+function captureSpectatorCamera() {
+  const cs = ensureCameraSavedObj();
+  cs.spectator = {
+    pos: [spectator.pos.x, spectator.pos.y, spectator.pos.z],
+    yaw: spectator.yaw,
+    pitch: spectator.pitch
+  };
+}
+
+function captureFlybyCamera() {
+  const cs = ensureCameraSavedObj();
+  cs.flyby = {
+    pos: [flyby.pos.x, flyby.pos.y, flyby.pos.z],
+    yaw: flyby.yaw,
+    pitch: flyby.pitch
+  };
+}
+
+export function captureActiveCameraState() {
+  if (!stage.camera) return;
+  if (stage.cameraMode === 'spectator') captureSpectatorCamera();
+  else if (stage.cameraMode === 'flyby') captureFlybyCamera();
+  else captureOrbitCamera();
 }
 
 export function setCameraFov(deg) {
@@ -879,26 +1340,98 @@ export function setCameraFov(deg) {
   return clamped;
 }
 
-export function updateSpectatorCamera(dt) {
-  if (stage.cameraMode !== 'spectator' || !stage.camera) return;
+export function updateFreeCamera(dt) {
+  if (!stage.camera) return;
   const keys = spectator.keys;
-  let moveF = 0, moveR = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
+  if (stage.cameraMode === 'spectator') {
+    let moveF = 0, moveR = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
 
-  if (moveF !== 0 || moveR !== 0) {
-    const len = Math.hypot(moveF, moveR);
-    moveF /= len; moveR /= len;
-    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 5.4 : 3.2;
-    const sinY = Math.sin(spectator.yaw);
-    const cosY = Math.cos(spectator.yaw);
-    spectator.pos.x += (-sinY * moveF + cosY * moveR) * speed * dt;
-    spectator.pos.z += (-cosY * moveF - sinY * moveR) * speed * dt;
-    clampSpectatorToRoom();
+    if (moveF !== 0 || moveR !== 0) {
+      const len = Math.hypot(moveF, moveR);
+      moveF /= len; moveR /= len;
+      const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 5.4 : 3.2;
+      const sinY = Math.sin(spectator.yaw);
+      const cosY = Math.cos(spectator.yaw);
+      spectator.pos.x += (-sinY * moveF + cosY * moveR) * speed * dt;
+      spectator.pos.z += (-cosY * moveF - sinY * moveR) * speed * dt;
+      clampSpectatorToRoom();
+    }
+    applySpectatorTransform();
+    return;
   }
-  applySpectatorTransform();
+
+  if (stage.cameraMode === 'flyby') {
+    let moveF = 0, moveR = 0, moveU = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
+    if (keys.has('KeyE') || keys.has('Space')) moveU += 1;
+    if (keys.has('KeyQ') || keys.has('ShiftLeft') || keys.has('ShiftRight')) moveU -= 1;
+
+    if (moveF !== 0 || moveR !== 0 || moveU !== 0) {
+      const len = Math.hypot(moveF, moveR, moveU);
+      moveF /= len; moveR /= len; moveU /= len;
+      const speed = keys.has('KeyC') ? 7.5 : 4.0;
+      const sinY = Math.sin(flyby.yaw);
+      const cosY = Math.cos(flyby.yaw);
+      const cosP = Math.cos(flyby.pitch);
+      const sinP = Math.sin(flyby.pitch);
+
+      const fx = -sinY * cosP;
+      const fy = sinP;
+      const fz = -cosY * cosP;
+      const rx = cosY;
+      const rz = -sinY;
+
+      flyby.pos.x += (fx * moveF + rx * moveR) * speed * dt;
+      flyby.pos.y += (fy * moveF + moveU) * speed * dt;
+      flyby.pos.z += (fz * moveF + rz * moveR) * speed * dt;
+      clampFlybyToBounds();
+    }
+    applyFlybyTransform();
+  }
+}
+
+export const updateSpectatorCamera = updateFreeCamera;
+
+export function requestFreeCamPointerLock() {
+  if ((stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') || !freeCamCanvas) return;
+  if (document.pointerLockElement === freeCamCanvas) return;
+  if (typeof freeCamCanvas.requestPointerLock !== 'function') return;
+  try {
+    const res = freeCamCanvas.requestPointerLock();
+    if (res && typeof res.catch === 'function') res.catch(() => {});
+  } catch (e) {}
+}
+
+export function exitFreeCamPointerLock() {
+  if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+    try { document.exitPointerLock(); } catch (e) {}
+  }
+}
+
+function updateFreeCamHud() {
+  const specHud = document.getElementById('spectator-hud');
+  if (!specHud) return;
+  const mode = stage.cameraMode;
+  const showHud = mode === 'spectator' || mode === 'flyby';
+  specHud.classList.toggle('hidden', !showHud);
+  if (!showHud) return;
+
+  if (mode === 'spectator') {
+    specHud.textContent = pointerLocked
+      ? '🔒 Néző POV (1.68 m) — Egér: körülnézés • WASD / Nyilak: séta • Shift: futás • Görgő: FOV • ESC: egér elengedése'
+      : '👤 Néző POV (1.68 m) — Kattints a 3D térre az egér megragadásához • WASD / Nyilak: séta • Shift: futás • Görgő: FOV';
+  } else {
+    specHud.textContent = pointerLocked
+      ? '🔒 Fly-By (3D) — Egér: irány • WASD / Nyilak: repülés • E / Space: fel • Q / Shift: le • C: gyorsítás • Görgő: FOV • ESC: egér elengedése'
+      : '✈️ Fly-By (3D) — Kattints a 3D térre az egér megragadásához • WASD / Nyilak: repülés • E / Space: fel • Q / Shift: le • C: gyorsítás • Görgő: FOV';
+  }
 }
 
 function isTypingOrModalOpen(target) {
@@ -910,34 +1443,77 @@ function isTypingOrModalOpen(target) {
   return false;
 }
 
+const FREE_CAM_KEYS = [
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'KeyE', 'KeyQ', 'KeyC', 'Space',
+  'ShiftLeft', 'ShiftRight'
+];
+
 function initSpectatorControls(canvas) {
   if (spectator.bound) return;
   spectator.bound = true;
+  freeCamCanvas = canvas;
+
+  document.addEventListener('pointerlockchange', () => {
+    const nowLocked = document.pointerLockElement === canvas;
+    if (pointerLocked && !nowLocked) {
+      spectator.keys.clear();
+      spectator.dragging = false;
+      captureActiveCameraState();
+      scheduleSave();
+    }
+    pointerLocked = nowLocked;
+    updateFreeCamHud();
+  });
 
   canvas.addEventListener('mousedown', e => {
-    if (stage.cameraMode !== 'spectator' || e.button !== 0) return;
-    spectator.dragging = true;
-    spectator.lastX = e.clientX;
-    spectator.lastY = e.clientY;
+    if ((stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') || e.button !== 0) return;
+    if (!pointerLocked) {
+      requestFreeCamPointerLock();
+      spectator.dragging = true;
+      spectator.lastX = e.clientX;
+      spectator.lastY = e.clientY;
+    }
   });
 
   window.addEventListener('mousemove', e => {
-    if (stage.cameraMode !== 'spectator' || !spectator.dragging) return;
-    const dx = e.clientX - spectator.lastX;
-    const dy = e.clientY - spectator.lastY;
-    spectator.lastX = e.clientX;
-    spectator.lastY = e.clientY;
-    spectator.yaw -= dx * 0.0045;
-    spectator.pitch = Math.max(-1.31, Math.min(1.48, spectator.pitch - dy * 0.0045));
-    applySpectatorTransform();
+    if (stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') return;
+    let dx = 0, dy = 0, sens = 0.0045;
+    if (pointerLocked) {
+      dx = Math.max(-120, Math.min(120, e.movementX || 0));
+      dy = Math.max(-120, Math.min(120, e.movementY || 0));
+      sens = 0.0026;
+    } else if (spectator.dragging) {
+      dx = e.clientX - spectator.lastX;
+      dy = e.clientY - spectator.lastY;
+      spectator.lastX = e.clientX;
+      spectator.lastY = e.clientY;
+    } else {
+      return;
+    }
+    if (dx === 0 && dy === 0) return;
+    if (stage.cameraMode === 'flyby') {
+      flyby.yaw -= dx * sens;
+      flyby.pitch = Math.max(-1.48, Math.min(1.48, flyby.pitch - dy * sens));
+      applyFlybyTransform();
+    } else {
+      spectator.yaw -= dx * sens;
+      spectator.pitch = Math.max(-1.31, Math.min(1.48, spectator.pitch - dy * sens));
+      applySpectatorTransform();
+    }
   });
 
   window.addEventListener('mouseup', () => {
-    spectator.dragging = false;
+    if (spectator.dragging) {
+      spectator.dragging = false;
+      captureActiveCameraState();
+      scheduleSave();
+    }
   });
 
   canvas.addEventListener('wheel', e => {
-    if (stage.cameraMode !== 'spectator') return;
+    if (stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') return;
     e.preventDefault();
     const step = Math.sign(e.deltaY) * 2;
     if (step !== 0) {
@@ -947,16 +1523,21 @@ function initSpectatorControls(canvas) {
   }, { passive: false });
 
   window.addEventListener('keydown', e => {
-    if (stage.cameraMode !== 'spectator') return;
+    if (stage.cameraMode !== 'spectator' && stage.cameraMode !== 'flyby') return;
     if (isTypingOrModalOpen(e.target)) return;
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
+    if (FREE_CAM_KEYS.includes(e.code)) {
+      if (stage.cameraMode === 'spectator' && ['KeyE', 'KeyQ', 'KeyC', 'Space'].includes(e.code)) return;
       spectator.keys.add(e.code);
-      if (e.code.startsWith('Arrow')) e.preventDefault();
+      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     }
   });
 
   window.addEventListener('keyup', e => {
-    spectator.keys.delete(e.code);
+    const hadKey = spectator.keys.delete(e.code);
+    if (hadKey && (stage.cameraMode === 'spectator' || stage.cameraMode === 'flyby')) {
+      captureActiveCameraState();
+      scheduleSave();
+    }
   });
 
   window.addEventListener('blur', () => {
@@ -965,34 +1546,79 @@ function initSpectatorControls(canvas) {
   });
 }
 
-export function setCameraPreset(mode) {
-  const validModes = ['stage', 'closeup', 'target', 'pov', 'spectator', 'top'];
+export function setCameraPreset(mode, opts = {}) {
+  const validModes = ['stage', 'closeup', 'target', 'pov', 'spectator', 'flyby', 'top'];
+  const prevMode = stage.cameraMode;
   const nextMode = validModes.includes(mode) ? mode : 'stage';
+
+  // Persist current camera state before switching modes (unless performing explicit reset or initial load restore)
+  if (!opts.reset && !opts.restoreSaved && stage.camera) {
+    captureActiveCameraState();
+  }
+
   stage.cameraMode = nextMode;
   state.env.cameraMode = nextMode;
 
   document.querySelectorAll('[data-cam]').forEach(b => {
     b.classList.toggle('cyan-active', b.dataset.cam === nextMode);
   });
-  const specHud = document.getElementById('spectator-hud');
-  if (specHud) specHud.classList.toggle('hidden', nextMode !== 'spectator');
+  if (nextMode !== 'spectator' && nextMode !== 'flyby') {
+    exitFreeCamPointerLock();
+  }
+  updateFreeCamHud();
+
+  const cs = ensureCameraSavedObj();
 
   if (nextMode === 'spectator') {
+    spectator.keys.clear();
+    spectator.dragging = false;
     stage.controls.enabled = false;
-    const eyeY = Math.max(0.8, Math.min(1.68, state.env.height - 0.4));
-    const standZ = Math.min(state.env.depth / 2 - 1.0, Math.max(2.6, state.env.fixZ + 3.2));
-    spectator.pos.set(0, eyeY, standZ);
-    clampSpectatorToRoom();
-
-    const lookX = state.env.fixX;
-    const lookY = Math.min(state.env.height * 0.48, 2.2);
-    const lookZ = -state.env.depth * 0.25;
-    const dx = lookX - spectator.pos.x;
-    const dy = lookY - spectator.pos.y;
-    const dz = lookZ - spectator.pos.z;
-    spectator.yaw = Math.atan2(-dx, -dz);
-    spectator.pitch = Math.max(-1.31, Math.min(1.48, Math.atan2(dy, Math.hypot(dx, dz))));
+    if (!opts.reset && cs.spectator) {
+      spectator.pos.set(cs.spectator.pos[0], cs.spectator.pos[1], cs.spectator.pos[2]);
+      spectator.yaw = cs.spectator.yaw;
+      spectator.pitch = cs.spectator.pitch;
+      clampSpectatorToRoom();
+    } else {
+      const eyeY = Math.max(0.8, Math.min(1.68, state.env.height - 0.4));
+      const standZ = Math.min(state.env.depth / 2 - 1.0, Math.max(2.6, state.env.fixZ + 3.2));
+      spectator.pos.set(0, eyeY, standZ);
+      clampSpectatorToRoom();
+      const lookX = state.env.fixX;
+      const lookY = Math.min(state.env.height * 0.48, 2.2);
+      const lookZ = -state.env.depth * 0.25;
+      const dx = lookX - spectator.pos.x;
+      const dy = lookY - spectator.pos.y;
+      const dz = lookZ - spectator.pos.z;
+      spectator.yaw = Math.atan2(-dx, -dz);
+      spectator.pitch = Math.max(-1.31, Math.min(1.48, Math.atan2(dy, Math.hypot(dx, dz))));
+      captureSpectatorCamera();
+    }
     applySpectatorTransform();
+    return;
+  }
+
+  if (nextMode === 'flyby') {
+    spectator.keys.clear();
+    spectator.dragging = false;
+    stage.controls.enabled = false;
+    if (!opts.reset && cs.flyby) {
+      flyby.pos.set(cs.flyby.pos[0], cs.flyby.pos[1], cs.flyby.pos[2]);
+      flyby.yaw = cs.flyby.yaw;
+      flyby.pitch = cs.flyby.pitch;
+      clampFlybyToBounds();
+    } else {
+      // Smoothly initialize from current camera position & forward direction
+      flyby.pos.copy(stage.camera.position);
+      const lookTarget = stage.controls.target;
+      const dx = lookTarget.x - flyby.pos.x;
+      const dy = lookTarget.y - flyby.pos.y;
+      const dz = lookTarget.z - flyby.pos.z;
+      flyby.yaw = Math.atan2(-dx, -dz);
+      flyby.pitch = Math.max(-1.48, Math.min(1.48, Math.atan2(dy, Math.hypot(dx, dz))));
+      clampFlybyToBounds();
+      captureFlybyCamera();
+    }
+    applyFlybyTransform();
     return;
   }
 
@@ -1000,6 +1626,19 @@ export function setCameraPreset(mode) {
   spectator.dragging = false;
   stage.controls.enabled = true;
   stage.camera.rotation.order = 'XYZ';
+
+  if (opts.restoreSaved && cs.orbit) {
+    stage.camera.position.set(cs.orbit.pos[0], cs.orbit.pos[1], cs.orbit.pos[2]);
+    stage.controls.target.set(cs.orbit.target[0], cs.orbit.target[1], cs.orbit.target[2]);
+    stage.controls.update();
+    return;
+  }
+  if (nextMode === 'stage' && !opts.reset && (prevMode === 'spectator' || prevMode === 'flyby') && cs.orbit) {
+    stage.camera.position.set(cs.orbit.pos[0], cs.orbit.pos[1], cs.orbit.pos[2]);
+    stage.controls.target.set(cs.orbit.target[0], cs.orbit.target[1], cs.orbit.target[2]);
+    stage.controls.update();
+    return;
+  }
 
   const active = getActiveFixture();
   const activeMesh = (active && active.mesh3d) ? active.mesh3d : stage.fixtureMeshes[0];
@@ -1028,9 +1667,15 @@ export function setCameraPreset(mode) {
     stage.controls.target.set(0, 0, -1.5);
   }
   stage.controls.update();
+  captureOrbitCamera();
+}
+
+export function restoreSavedCameraOnLoad() {
+  setCameraPreset(state.env.cameraMode || DEFAULT_CAMERA_MODE, { restoreSaved: true });
 }
 
 export function resetCameraView() {
+  state.env.cameraSaved = { orbit: null, spectator: null, flyby: null };
   setCameraFov(DEFAULT_CAMERA_FOV);
   state.env.helpersOn = false;
   stage.fixtureMeshes.forEach(m => {
@@ -1038,5 +1683,5 @@ export function resetCameraView() {
   });
   const tbHelp = document.getElementById('tb-helpers');
   if (tbHelp) tbHelp.classList.remove('cyan-active');
-  setCameraPreset(DEFAULT_CAMERA_MODE);
+  setCameraPreset(DEFAULT_CAMERA_MODE, { reset: true });
 }

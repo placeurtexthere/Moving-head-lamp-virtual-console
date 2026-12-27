@@ -12,9 +12,14 @@ let saveTimer = null;
 let lastSavedAt = null;
 let savedUiLayout = null;
 const saveListeners = new Set();
+const beforeSaveHooks = new Set();
 
 export function onSettingsSaved(cb) {
   saveListeners.add(cb);
+}
+
+export function registerBeforeSaveHook(cb) {
+  beforeSaveHooks.add(cb);
 }
 
 export function getLastSavedAt() {
@@ -58,13 +63,22 @@ export function saveAllSettingsNow() {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  beforeSaveHooks.forEach(fn => { try { fn(); } catch (e) {} });
   try {
+    const cs = state.env.cameraSaved || {};
     const payload = {
       version: 1,
       savedAt: Date.now(),
       sim: { ...state.sim },
       rig: { ...state.rig },
-      env: { ...state.env },
+      env: {
+        ...state.env,
+        cameraSaved: {
+          orbit: cs.orbit ? { pos: cs.orbit.pos.slice(0, 3), target: cs.orbit.target.slice(0, 3) } : null,
+          spectator: cs.spectator ? { pos: cs.spectator.pos.slice(0, 3), yaw: cs.spectator.yaw, pitch: cs.spectator.pitch } : null,
+          flyby: cs.flyby ? { pos: cs.flyby.pos.slice(0, 3), yaw: cs.flyby.yaw, pitch: cs.flyby.pitch } : null
+        }
+      },
       fixture: {
         power: state.power,
         blackout: state.blackout,
@@ -137,8 +151,33 @@ export function loadSavedSettings() {
     if (data.env) {
       mergeNumericFields(state.env, data.env, state.env);
       state.env.cameraFov = Math.max(25, Math.min(110, Math.round(Number(state.env.cameraFov) || 48)));
-      if (!['stage', 'closeup', 'target', 'pov', 'spectator', 'top'].includes(state.env.cameraMode)) {
+      if (!['stage', 'closeup', 'target', 'pov', 'spectator', 'flyby', 'top'].includes(state.env.cameraMode)) {
         state.env.cameraMode = 'stage';
+      }
+      const isVec3 = v => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every(n => typeof n === 'number' && Number.isFinite(n));
+      const sc = data.env.cameraSaved;
+      state.env.cameraSaved = { orbit: null, spectator: null, flyby: null };
+      if (sc && typeof sc === 'object') {
+        if (sc.orbit && isVec3(sc.orbit.pos) && isVec3(sc.orbit.target)) {
+          state.env.cameraSaved.orbit = {
+            pos: sc.orbit.pos.slice(0, 3),
+            target: sc.orbit.target.slice(0, 3)
+          };
+        }
+        if (sc.spectator && isVec3(sc.spectator.pos) && Number.isFinite(sc.spectator.yaw) && Number.isFinite(sc.spectator.pitch)) {
+          state.env.cameraSaved.spectator = {
+            pos: sc.spectator.pos.slice(0, 3),
+            yaw: sc.spectator.yaw,
+            pitch: sc.spectator.pitch
+          };
+        }
+        if (sc.flyby && isVec3(sc.flyby.pos) && Number.isFinite(sc.flyby.yaw) && Number.isFinite(sc.flyby.pitch)) {
+          state.env.cameraSaved.flyby = {
+            pos: sc.flyby.pos.slice(0, 3),
+            yaw: sc.flyby.yaw,
+            pitch: sc.flyby.pitch
+          };
+        }
       }
     }
 

@@ -10,7 +10,7 @@ import {
 } from './state.js';
 import { renderFixtureOpticalTile, getAtlasTile, opticalAtlas } from './optics.js';
 import {
-  stage, projectorUniforms, updateSpectatorCamera,
+  stage, projectorUniforms, updateFreeCamera,
   FIXTURE_LENS_Z, FIXTURE_BEAM_R0, FIXTURE_INTERNAL_OPTICS
 } from './stage3d.js';
 import { updateEZNDDisplay } from './eznd21.js';
@@ -27,6 +27,9 @@ const tmpRigidMat = new THREE.Matrix4();
 const tmpCamLocal = new THREE.Vector3();
 const tmpLensColA = new THREE.Color();
 const tmpLensColB = new THREE.Color();
+const tmpToCam = new THREE.Vector3();
+const tmpGlareCol = new THREE.Color();
+const WHITE_COLOR = new THREE.Color(0xffffff);
 let hazeAnimTime = 0;
 
 let lastHudDist = '';
@@ -131,8 +134,8 @@ export function updateSimulation(dt) {
   const count = fixtures.length;
   hazeAnimTime += dt * Math.max(0.2, sim.particleDrift / 0.025);
   if (state.env.particlesOn && stage.particleSystem) stage.particleSystem.rotation.y += dt * sim.particleDrift;
-  if (stage.cameraMode === 'spectator') {
-    updateSpectatorCamera(dt);
+  if (stage.cameraMode === 'spectator' || stage.cameraMode === 'flyby') {
+    updateFreeCamera(dt);
   } else {
     stage.controls.update();
   }
@@ -149,6 +152,7 @@ export function updateSimulation(dt) {
       projectorUniforms.uProjParams.value[i].x = 0;
       if (m) {
         m.beamMesh.visible = false;
+        if (m.glareSprite) m.glareSprite.visible = false;
         m.lensMesh.material.color.setHex(0x111111);
       }
       renderFixtureOpticalTile(stage.renderer, fx, 0, 0, 0, fx === activeFx);
@@ -394,7 +398,7 @@ export function updateSimulation(dt) {
     const rayKey = `${stage.roomVersion}|${Math.round(tmpOrigin.x * 1000)}|${Math.round(tmpOrigin.y * 1000)}|${Math.round(tmpOrigin.z * 1000)}|${Math.round(tmpDir.x * 2000)}|${Math.round(tmpDir.y * 2000)}|${Math.round(tmpDir.z * 2000)}`;
     if (rayKey !== fx.lastRayKey) {
       fx.lastRayKey = rayKey;
-      stage.roomGroup.updateMatrixWorld(true);
+      stage.scene.updateMatrixWorld(true);
       raycaster.set(tmpOrigin, tmpDir);
       const hits = raycaster.intersectObjects(stage.stageSurfaces);
       fx.cachedHasHit = hits.length > 0;
@@ -478,6 +482,43 @@ export function updateSimulation(dt) {
       m.lensMesh.material.color.copy(tmpLensColA);
     } else {
       m.lensMesh.material.color.setHex(0x141720);
+    }
+
+    // Camera-angle objective lens glare sprite
+    if (m.glareSprite) {
+      const glareGain = sim.lensGlare ?? 1.0;
+      if (!visibleBeam || glareGain <= 0.01) {
+        m.glareSprite.visible = false;
+      } else {
+        tmpToCam.subVectors(stage.camera.position, tmpOrigin);
+        const camDist = tmpToCam.length();
+        if (camDist < 0.08) {
+          m.glareSprite.visible = false;
+        } else {
+          tmpToCam.multiplyScalar(1.0 / camDist);
+          const cosAng = tmpDir.dot(tmpToCam);
+          if (cosAng <= 0.65) {
+            m.glareSprite.visible = false;
+          } else {
+            const cosEdge = Math.max(0.72, Math.cos(halfAngleRad * 1.45));
+            const coreT = Math.max(0, Math.min(1, (cosAng - cosEdge) / Math.max(0.01, 1.0 - cosEdge)));
+            const haloT = Math.max(0, Math.min(1, (cosAng - 0.65) / 0.35));
+            const angFalloff = Math.pow(coreT, 2.2) * 0.95 + Math.pow(haloT, 3.0) * 0.35;
+            const distAtten = 1.0 / (0.85 + 0.025 * camDist * camDist);
+            const opacity = Math.min(1.0, angFalloff * distAtten * effOut * glareGain);
+            if (opacity <= 0.005) {
+              m.glareSprite.visible = false;
+            } else {
+              m.glareSprite.visible = true;
+              m.glareMat.opacity = opacity;
+              tmpGlareCol.copy(tmpLensColA).lerp(WHITE_COLOR, 0.45);
+              m.glareMat.color.copy(tmpGlareCol);
+              const sScale = Math.max(0.24, Math.min(1.5, (0.38 + angFalloff * 0.62) * (0.45 + camDist * 0.06) * Math.min(1.35, 0.65 + glareGain * 0.35)));
+              m.glareSprite.scale.set(sScale, sScale, 1);
+            }
+          }
+        }
+      }
     }
 
     if (fx === activeFx) {

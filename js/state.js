@@ -35,7 +35,12 @@ export const state = {
     mountMode: 'floor', fixX: 0, fixY: 0, fixZ: 0.6,
     xray: 0, helpersOn: false,
     cameraFov: 48,
-    cameraMode: 'stage'
+    cameraMode: 'stage',
+    cameraSaved: {
+      orbit: null,
+      spectator: null,
+      flyby: null
+    }
   },
 
   // Active Fixture Physics Mirrored for HUD / EZND21 / InternalView / XY Pad

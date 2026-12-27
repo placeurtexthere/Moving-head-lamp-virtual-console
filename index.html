@@ -78,6 +78,7 @@
       <button data-cam="target" class="pill-btn">Vetítés</button>
       <button data-cam="pov" class="pill-btn">Fej POV</button>
       <button data-cam="spectator" class="pill-btn">👤 Néző POV</button>
+      <button data-cam="flyby" class="pill-btn">✈️ Fly-By</button>
       <button data-cam="top" class="pill-btn">Felülnézet</button>
       <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
       <button id="tb-helpers" class="pill-btn">⌖ Segédvonal</button>
@@ -692,8 +693,16 @@
               </div>
             </div>
             <div>
-              <div class="flex justify-between"><span>Volumetrikus sugár minőség (Ray-March):</span><span id="sim-val-volumetricSteps" class="font-mono-tech text-[#00d2ff]">22 lépés</span></div>
-              <input data-simkey="volumetricSteps" type="range" min="12" max="36" step="2" value="22" class="studio-slider cyan w-full" />
+              <div class="flex justify-between"><span>Volumetrikus sugár minőség (Ray-March):</span><span id="sim-val-volumetricSteps" class="font-mono-tech text-[#00d2ff]">24 lépés</span></div>
+              <input data-simkey="volumetricSteps" type="range" min="12" max="40" step="2" value="24" class="studio-slider cyan w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Objektív becsillanás (Lens Glare):</span><span id="sim-val-lensGlare" class="font-mono-tech text-[#00d2ff]">100%</span></div>
+              <input data-simkey="lensGlare" type="range" min="0" max="2.0" step="0.05" value="1.0" class="studio-slider w-full" />
+            </div>
+            <div class="grid grid-cols-2 gap-1.5 pt-0.5 text-[10px]">
+              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricJitter" type="checkbox" checked class="accent-[#00d2ff]"><span>IGN Dither (sávosodás-gátló)</span></label>
+              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricHalfRes" type="checkbox" class="accent-[#00d2ff]"><span>Félfelbontású köd (turbó mód)</span></label>
             </div>
           </div>
 

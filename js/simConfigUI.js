@@ -21,6 +21,7 @@ const FORMATTERS = {
   prismRadius:        v => `${Math.round(v)} px`,
   spotIntensity:      v => `${Math.round(v)}`,
   volumetricSteps:    v => `${Math.round(v)} lépés`,
+  lensGlare:          v => v <= 0.01 ? 'KI (0%)' : `${Math.round(v * 100)}%`,
   exposure:           v => `${v.toFixed(2)}`,
   colorSpeedScale:    v => `${v.toFixed(2)}×`,
   goboRotSpeedScale:  v => `${v.toFixed(2)}×`,
@@ -55,7 +56,8 @@ export function syncSimConfigUIToState() {
     const key = input.dataset.simkey;
     if (!(key in state.sim)) return;
     const val = state.sim[key];
-    input.value = val;
+    if (input.type === 'checkbox') input.checked = Boolean(val);
+    else input.value = val;
     const lbl = document.getElementById(`sim-val-${key}`);
     if (lbl) lbl.textContent = FORMATTERS[key] ? FORMATTERS[key](val) : String(val);
   });
@@ -89,14 +91,18 @@ export function bindSimConfigEvents() {
   document.querySelectorAll('#sim-config-modal [data-simkey]').forEach(input => {
     const onChange = () => {
       const key = input.dataset.simkey;
-      const val = Number(input.value);
-      if (!Number.isFinite(val)) return;
-      state.sim[key] = val;
-      if (key === 'lampCooldownSec' && state.lampCooldown > val) {
-        state.lampCooldown = val;
-        if (val <= 0) {
-          const box = document.getElementById('lamp-status-box');
-          if (box) box.classList.add('hidden');
+      if (input.type === 'checkbox') {
+        state.sim[key] = Boolean(input.checked);
+      } else {
+        const val = Number(input.value);
+        if (!Number.isFinite(val)) return;
+        state.sim[key] = val;
+        if (key === 'lampCooldownSec' && state.lampCooldown > val) {
+          state.lampCooldown = val;
+          if (val <= 0) {
+            const box = document.getElementById('lamp-status-box');
+            if (box) box.classList.add('hidden');
+          }
         }
       }
       applySimulationVisuals();

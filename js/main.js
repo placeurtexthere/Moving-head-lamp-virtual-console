@@ -2,7 +2,7 @@
    ENTRY POINT: EVENT BINDINGS, BOOTSTRAP & 60 FPS RENDER LOOP
    ============================================================================ */
 import { state, getActiveFixture, getTargetFixtures, getActiveProtocol, getDmxByRole, setLampState, triggerReset, syncBlackoutButtonUI } from './state.js';
-import { stage, initThreeJS, rebuildFixtures, rebuildRoomAndProps, applyFixtureMount, setCameraPreset, setCameraFov, resetCameraView, applySimulationVisuals } from './stage3d.js';
+import { stage, initThreeJS, rebuildFixtures, rebuildRoomAndProps, applyFixtureMount, setCameraPreset, setCameraFov, resetCameraView, restoreSavedCameraOnLoad, requestFreeCamPointerLock, applySimulationVisuals, renderStage } from './stage3d.js';
 import { initSevenSegmentSVG, ezndPress } from './eznd21.js';
 import { buildConsoleUI, bindRangeWheelControls, renderFixtureSelectorBar, syncAllFadersFromState, syncXYPadVisual, setDMX, setDMXByRole } from './consoleUI.js';
 import { bindGoboEditorEvents } from './goboEditor.js';
@@ -89,6 +89,9 @@ function bindEvents() {
 
   document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => {
     setCameraPreset(b.dataset.cam);
+    if (b.dataset.cam === 'spectator' || b.dataset.cam === 'flyby') {
+      requestFreeCamPointerLock();
+    }
     scheduleSave();
   });
   const onFovInput = e => {
@@ -352,7 +355,7 @@ function animate(now) {
     fpsFrames = 0; fpsTimer = 0;
   }
   updateSimulation(dt);
-  stage.renderer.render(stage.scene, stage.camera);
+  renderStage();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -380,7 +383,7 @@ window.addEventListener('load', () => {
   syncEnvUIToState();
   syncControlsFromState();
   setCameraFov(state.env.cameraFov);
-  setCameraPreset(state.env.cameraMode || 'stage');
+  restoreSavedCameraOnLoad();
   applyAtmosphereSettings();
   applySimulationVisuals();
   restoreSavedUiLayout();
