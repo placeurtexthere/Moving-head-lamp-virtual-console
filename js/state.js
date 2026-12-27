@@ -1,7 +1,7 @@
 /* ============================================================================
    CENTRAL SIMULATION STATE, MULTI-FIXTURE RIG ARRAY & SHARED HELPERS
    ============================================================================ */
-import { PROTOCOL_16, INITIAL_DMX, DEFAULT_SIM_CONFIG, MAX_FIXTURES, DEFAULT_RIG_CONFIG } from './config.js';
+import { PROTOCOL_16, INITIAL_DMX, DEFAULT_SIM_CONFIG, MAX_FIXTURES, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG } from './config.js';
 
 export const state = {
   power: true,
@@ -20,6 +20,9 @@ export const state = {
 
   // Simulation & Physics Configuration (editable & persisted)
   sim: { ...DEFAULT_SIM_CONFIG },
+
+  // FX Engine (Shape Generator) Configuration
+  fx: { ...DEFAULT_FX_CONFIG },
 
   // Environment Settings
   env: {
@@ -92,7 +95,9 @@ export const state = {
   chaseIdx: 0,
   chaseTimer: 0,
   chaseBpm: 65,
-  activeCue: -1
+  activeCue: -1,
+  cueFadeSec: 1.5,
+  cueFade: { active: false, cueIdx: -1, elapsed: 0, duration: 0, tracks: [] }
 };
 
 for (let i = 1; i <= 16; i++) state.dmx[i] = INITIAL_DMX[i];

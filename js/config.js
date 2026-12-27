@@ -43,17 +43,38 @@ export const PROTOCOL_16 = [
 export const INITIAL_DMX = [0, 128, 194, 0, 0, 0, 0, 0, 0, 0, 0, 112, 142, 0, 175, 48, 255];
 
 export const DEFAULT_CUES = [
-  { name: '1. Fehér Csillag',     dmx: [0, 128, 194, 0, 0, 0, 0, 0,   0, 0,   0,   112, 142, 0, 175, 48, 255] },
-  { name: '2. Dikroikus Rozetta', dmx: [0, 128, 194, 0, 0, 0, 0, 0,   0, 0,   0,   48,  150, 0, 175, 48, 255] },
-  { name: '3. Cián 3× Prizma',    dmx: [0, 128, 194, 0, 0, 0, 0, 44,  0, 120, 48,  144, 155, 0, 175, 48, 255] },
-  { name: '4. Fél-szín Spirál',   dmx: [0, 108, 192, 0, 0, 0, 0, 38,  0, 0,   0,   80,  215, 0, 175, 48, 255] },
-  { name: '5. Piros Pontmátrix',  dmx: [0, 148, 196, 0, 0, 0, 0, 33,  0, 120, 175, 176, 0,   0, 175, 48, 255] },
-  { name: '6. Sárga Rács Strobe', dmx: [0, 128, 205, 0, 0, 0, 0, 88,  0, 0,   0,   208, 138, 0, 175, 80, 255] },
-  { name: '7. Saját Jelenet A',   dmx: null },
-  { name: '8. Saját Jelenet B',   dmx: null }
+  { name: '1. Fehér Csillag',     fadeSec: 1.5, dmx: [0, 128, 194, 0, 0, 0, 0, 0,   0, 0,   0,   112, 142, 0, 175, 48, 255], fixturesDmx: null },
+  { name: '2. Dikroikus Rozetta', fadeSec: 1.5, dmx: [0, 128, 194, 0, 0, 0, 0, 0,   0, 0,   0,   48,  150, 0, 175, 48, 255], fixturesDmx: null },
+  { name: '3. Cián 3× Prizma',    fadeSec: 1.5, dmx: [0, 128, 194, 0, 0, 0, 0, 44,  0, 120, 48,  144, 155, 0, 175, 48, 255], fixturesDmx: null },
+  { name: '4. Fél-szín Spirál',   fadeSec: 1.5, dmx: [0, 108, 192, 0, 0, 0, 0, 38,  0, 0,   0,   80,  215, 0, 175, 48, 255], fixturesDmx: null },
+  { name: '5. Piros Pontmátrix',  fadeSec: 1.5, dmx: [0, 148, 196, 0, 0, 0, 0, 33,  0, 120, 175, 176, 0,   0, 175, 48, 255], fixturesDmx: null },
+  { name: '6. Sárga Rács Strobe', fadeSec: 1.5, dmx: [0, 128, 205, 0, 0, 0, 0, 88,  0, 0,   0,   208, 138, 0, 175, 80, 255], fixturesDmx: null },
+  { name: '7. Saját Jelenet A',   fadeSec: 1.5, dmx: null, fixturesDmx: null },
+  { name: '8. Saját Jelenet B',   fadeSec: 1.5, dmx: null, fixturesDmx: null }
 ];
 
-export const cues = DEFAULT_CUES.map(c => ({ name: c.name, dmx: c.dmx ? [...c.dmx] : null }));
+export const cues = DEFAULT_CUES.map(c => ({
+  name: c.name,
+  fadeSec: c.fadeSec ?? 1.5,
+  dmx: c.dmx ? [...c.dmx] : null,
+  fixturesDmx: null
+}));
+
+export const DEFAULT_FX_CONFIG = {
+  enabled: true,
+  posShape: 'off',       // 'off' | 'circle' | 'figure8' | 'panWave' | 'tiltWave' | 'ballyhoo'
+  posSize: 36,           // fok (0..90)
+  posSpeed: 0.45,        // Hz (0.05..2.5)
+  posPhase: 180,         // fázis-szétosztás a lámpák között fokban (0..360)
+  posWings: 1,           // 1 | 2 | 4 szimmetria
+  posBpmSync: false,     // BPM szinkron state.chaseBpm-hez
+
+  beamShape: 'off',      // 'off' | 'dimWave' | 'dimPulse' | 'colorWave'
+  beamSize: 75,          // % mélység (0..100)
+  beamSpeed: 0.65,       // Hz (0.05..3.0)
+  beamPhase: 180,        // fok (0..360)
+  beamWings: 1           // 1 | 2 | 4
+};
 
 export const DEFAULT_SIM_CONFIG = {
   // Pan / Tilt motor physics & inertia

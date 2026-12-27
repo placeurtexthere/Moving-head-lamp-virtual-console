@@ -417,7 +417,8 @@
       <div class="flex items-center">
         <button data-tab="faders" id="tab-faders" class="tab-btn active px-3 py-1.5 text-xs font-semibold text-gray-300 hover:text-white">DMX Pult (<span id="tab-ch-count">16</span> ch)</button>
         <button data-tab="palettes" id="tab-palettes" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Gyors Paletták & 2D Pad</button>
-        <button data-tab="cues" id="tab-cues" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Show / Chase</button>
+        <button data-tab="fx" id="tab-fx" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white flex items-center gap-1.5">⚡ FX Engine <span id="fx-tab-dot" class="hidden w-1.5 h-1.5 rounded-full bg-[#ff7a18] shadow-[0_0_6px_#ff7a18]"></span></button>
+        <button data-tab="cues" id="tab-cues" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Show / Cue List</button>
       </div>
 
       <div class="flex items-center gap-1.5 py-1 flex-wrap">
@@ -503,28 +504,149 @@
       </div>
     </div>
 
-    <!-- TAB 3: SHOW / CHASE -->
-    <div id="panel-cues" class="hidden flex-1 overflow-y-auto p-2.5 flex flex-col gap-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-2 bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2">
-        <div class="flex items-center gap-1.5">
-          <button id="btn-chase-play" class="px-3 py-1 rounded bg-[#ff7a18] hover:bg-[#ff9129] text-black font-bold text-xs">▶ CHASE INDÍTÁS</button>
-          <button id="btn-rec-cue" class="px-2.5 py-1 rounded bg-[#242834] hover:bg-red-900/60 border border-red-500/40 text-red-400 font-semibold text-xs">● REC</button>
-          <button id="btn-clr-cue" class="px-2 py-1 rounded bg-[#242834] hover:bg-[#323848] border border-[#3a4254] text-gray-300 text-xs">Töröl</button>
-          <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
-          <button data-demo="1" class="pill-btn">dEn1</button>
-          <button data-demo="2" class="pill-btn">dEn2</button>
-          <button data-demo="3" class="pill-btn">dEn3</button>
-          <button data-demo="0" class="pill-btn text-red-300">Demo KI</button>
-        </div>
-        <div class="flex items-center gap-3 text-xs">
-          <div class="flex items-center gap-1.5">
-            <span class="text-gray-400">BPM:</span>
-            <input id="chase-bpm" type="range" min="20" max="180" value="65" class="studio-slider cyan w-20" />
-            <span id="chase-bpm-val" class="font-mono-tech text-[#00d2ff] w-7">65</span>
+    <!-- TAB 3: FX ENGINE (SHAPE GENERATOR) -->
+    <div id="panel-fx" class="hidden flex-1 overflow-y-auto p-2.5 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      <!-- Position FX Card -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-2">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-semibold text-[#ff9a3c]">Pozíció FX (Shape Generator)</span>
+            <button id="btn-fx-bpm-sync" class="pill-btn text-[10px]">BPM Sync: KI</button>
           </div>
-          <button id="btn-chase-fade" class="pill-btn cyan-active">Fade</button>
+          <div class="grid grid-cols-3 gap-1 mb-2">
+            <button data-fx-pos="off" class="pill-btn py-1 active">KI</button>
+            <button data-fx-pos="circle" class="pill-btn py-1">Kör</button>
+            <button data-fx-pos="figure8" class="pill-btn py-1">Nyolcas</button>
+            <button data-fx-pos="panWave" class="pill-btn py-1">Pan hullám</button>
+            <button data-fx-pos="tiltWave" class="pill-btn py-1">Tilt hullám</button>
+            <button data-fx-pos="ballyhoo" class="pill-btn py-1">Ballyhoo</button>
+          </div>
+          <div class="space-y-1.5 text-[11px]">
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Méret</span>
+              <input id="fx-pos-size" type="range" min="0" max="90" step="1" value="36" class="studio-slider flex-1" />
+              <span id="fx-pos-size-val" class="font-mono-tech text-[#ff9a3c] w-11 text-right">36°</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Sebesség</span>
+              <input id="fx-pos-speed" type="range" min="0.05" max="2.5" step="0.05" value="0.45" class="studio-slider flex-1" />
+              <span id="fx-pos-speed-val" class="font-mono-tech text-[#ff9a3c] w-11 text-right">0.45 Hz</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Fázis</span>
+              <input id="fx-pos-phase" type="range" min="0" max="360" step="5" value="180" class="studio-slider flex-1" />
+              <span id="fx-pos-phase-val" class="font-mono-tech text-[#ff9a3c] w-11 text-right">180°</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between pt-1.5 border-t border-[#2a2f3a] text-[10px]">
+          <span class="text-gray-400">Wings (Szimmetria):</span>
+          <div class="flex gap-1">
+            <button data-fx-pos-wings="1" class="pill-btn px-2 py-0.5 active">1</button>
+            <button data-fx-pos-wings="2" class="pill-btn px-2 py-0.5">2</button>
+            <button data-fx-pos-wings="4" class="pill-btn px-2 py-0.5">4</button>
+          </div>
         </div>
       </div>
+
+      <!-- Beam (Dimmer / Color) FX Card -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-2">
+        <div>
+          <div class="text-xs font-semibold text-[#00d2ff] mb-1.5">Fényerő & Szín FX</div>
+          <div class="grid grid-cols-2 gap-1 mb-2">
+            <button data-fx-beam="off" class="pill-btn py-1 cyan-active">KI</button>
+            <button data-fx-beam="dimWave" class="pill-btn py-1">Dimmer hullám</button>
+            <button data-fx-beam="dimPulse" class="pill-btn py-1">Dimmer pulzus</button>
+            <button data-fx-beam="colorWave" class="pill-btn py-1">Szín hullám</button>
+          </div>
+          <div class="space-y-1.5 text-[11px]">
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Mélység</span>
+              <input id="fx-beam-size" type="range" min="0" max="100" step="1" value="75" class="studio-slider cyan flex-1" />
+              <span id="fx-beam-size-val" class="font-mono-tech text-[#00d2ff] w-11 text-right">75%</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Sebesség</span>
+              <input id="fx-beam-speed" type="range" min="0.05" max="3.0" step="0.05" value="0.65" class="studio-slider cyan flex-1" />
+              <span id="fx-beam-speed-val" class="font-mono-tech text-[#00d2ff] w-11 text-right">0.65 Hz</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 w-16 shrink-0">Fázis</span>
+              <input id="fx-beam-phase" type="range" min="0" max="360" step="5" value="180" class="studio-slider cyan flex-1" />
+              <span id="fx-beam-phase-val" class="font-mono-tech text-[#00d2ff] w-11 text-right">180°</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between pt-1.5 border-t border-[#2a2f3a] text-[10px]">
+          <span class="text-gray-400">Wings (Szimmetria):</span>
+          <div class="flex gap-1">
+            <button data-fx-beam-wings="1" class="pill-btn px-2 py-0.5 cyan-active">1</button>
+            <button data-fx-beam-wings="2" class="pill-btn px-2 py-0.5">2</button>
+            <button data-fx-beam-wings="4" class="pill-btn px-2 py-0.5">4</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- FX Master & Quick Presets -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-2">
+        <div class="space-y-2">
+          <div class="text-xs font-semibold text-gray-200">FX Master & Gyors Sablonok</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-fx-enable" class="px-2.5 py-1.5 rounded text-xs font-bold bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-500/50 text-emerald-300">FX: AKTÍV</button>
+            <button id="btn-fx-stop" class="px-2.5 py-1.5 rounded text-xs font-bold bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300">⏹ FX STOP</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 pt-1">
+            <button data-fx-preset="clubCircle" class="pill-btn py-1.5 text-left px-2">🌀 Klub Kör</button>
+            <button data-fx-preset="symEight" class="pill-btn py-1.5 text-left px-2">∞ Szimm. Nyolcas</button>
+            <button data-fx-preset="dimWave" class="pill-btn py-1.5 text-left px-2">〰 Hullámzó Dimmer</button>
+            <button data-fx-preset="ballyhooShow" class="pill-btn py-1.5 text-left px-2">✨ Ballyhoo</button>
+          </div>
+        </div>
+        <div class="space-y-1.5">
+          <div id="fx-status-badge" class="text-[10px] font-mono-tech rounded border border-[#2a2f3c] bg-[#12151d] px-2 py-1 text-gray-400">Inaktív — válassz alakzatot vagy sablont</div>
+          <div class="text-[9px] text-gray-500 leading-snug">Több lámpánál (Env fiók) a Fázis & Wings valódi szimmetrikus legyező- és hullámmozgást hoz létre, 0 extra GPU terheléssel.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: SHOW / CUE LIST -->
+    <div id="panel-cues" class="hidden flex-1 overflow-y-auto p-2.5 flex flex-col gap-2">
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 p-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button id="btn-cue-go" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs">▶ GO</button>
+            <button id="btn-chase-play" class="px-3 py-1 rounded bg-[#ff7a18] hover:bg-[#ff9129] text-black font-bold text-xs">▶ CHASE INDÍTÁS</button>
+            <button id="btn-rec-cue" class="px-2.5 py-1 rounded bg-[#242834] hover:bg-red-900/60 border border-red-500/40 text-red-400 font-semibold text-xs">● REC</button>
+            <button id="btn-clr-cue" class="px-2 py-1 rounded bg-[#242834] hover:bg-[#323848] border border-[#3a4254] text-gray-300 text-xs">Töröl</button>
+            <span class="w-[1px] h-4 bg-[#2e3444] mx-0.5"></span>
+            <button data-demo="1" class="pill-btn">dEn1</button>
+            <button data-demo="2" class="pill-btn">dEn2</button>
+            <button data-demo="3" class="pill-btn">dEn3</button>
+            <button data-demo="0" class="pill-btn text-red-300">Demo KI</button>
+          </div>
+          <div class="flex items-center gap-2.5 text-xs flex-wrap">
+            <div class="flex items-center gap-1.5">
+              <span class="text-gray-400">Fade:</span>
+              <input id="cue-fade-sec" type="range" min="0" max="8" step="0.1" value="1.5" class="studio-slider w-16" />
+              <span id="cue-fade-sec-val" class="font-mono-tech text-[#ff9a3c] w-8">1.5s</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-gray-400">BPM:</span>
+              <input id="chase-bpm" type="range" min="20" max="180" value="65" class="studio-slider cyan w-16" />
+              <span id="chase-bpm-val" class="font-mono-tech text-[#00d2ff] w-7">65</span>
+            </div>
+            <button id="btn-chase-fade" class="pill-btn cyan-active">Fade</button>
+            <span class="w-[1px] h-4 bg-[#2e3444]"></span>
+            <button id="btn-show-export" class="px-2 py-1 rounded bg-[#222733] hover:bg-[#2f3647] border border-[#3a4254] text-gray-200 text-[11px] font-semibold">💾 Export .json</button>
+            <button id="btn-show-import" class="px-2 py-1 rounded bg-[#222733] hover:bg-[#2f3647] border border-[#3a4254] text-gray-200 text-[11px] font-semibold">📂 Import .json</button>
+            <input id="input-show-import" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+        <div class="h-1 bg-[#0e1017] w-full">
+          <div id="cue-fade-bar" class="h-full bg-gradient-to-r from-[#ff7a18] to-[#00d2ff] transition-[width] duration-75" style="width:0%"></div>
+        </div>
+      </div>
+      <div id="show-io-status" class="hidden shrink-0 text-[10px] font-mono-tech rounded border px-2 py-1"></div>
       <div id="cues-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1"></div>
     </div>
   </section>

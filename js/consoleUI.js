@@ -62,8 +62,35 @@ function hideDmxTooltip() {
   document.getElementById('dmx-tooltip').style.display = 'none';
 }
 
-export function setDMX(ch, val) {
+const CONTINUOUS_ROLES = new Set(['pan', 'tilt', 'panFine', 'tiltFine', 'focus', 'dimmer']);
+
+export function cancelCueFade() {
+  state.cueFade.active = false;
+  state.cueFade.cueIdx = -1;
+  state.cueFade.elapsed = 0;
+  state.cueFade.duration = 0;
+  state.cueFade.tracks = [];
+  const bar = document.getElementById('cue-fade-bar');
+  if (bar) bar.style.width = '0%';
+}
+
+export function setDMX(ch, val, opts = {}) {
   val = Math.max(0, Math.min(255, Math.round(val)));
+  if (!opts.fromFade && state.cueFade.active && state.cueFade.tracks.length > 0) {
+    const protoCheck = getActiveProtocol();
+    let anyUnmasked = false;
+    for (let i = 0; i < state.cueFade.tracks.length; i++) {
+      const tr = state.cueFade.tracks[i];
+      tr.maskedChannels.add(ch);
+      for (let p = 0; p < protoCheck.length; p++) {
+        if (CONTINUOUS_ROLES.has(protoCheck[p].role) && !tr.maskedChannels.has(p + 1)) {
+          anyUnmasked = true;
+          break;
+        }
+      }
+    }
+    if (!anyUnmasked) cancelCueFade();
+  }
   state.dmx[ch] = val;
   getTargetFixtures().forEach(fx => {
     fx.dmx[ch] = val;
@@ -73,7 +100,7 @@ export function setDMX(ch, val) {
   const v = document.getElementById(`fval-${ch}`); if (v) v.textContent = val;
   const l = document.getElementById(`flbl-${ch}`); if (l && spec) l.textContent = decodeRoleLabel(spec.role, val);
   if (ch === 1 || ch === 2) syncXYPadVisual();
-  scheduleSave();
+  if (!opts.silentSave) scheduleSave();
 }
 
 export function syncAllFadersFromState() {
@@ -254,37 +281,179 @@ export function buildGoboPaletteGrid() {
   }
 }
 
+export function syncCueFadeUI() {
+  const slider = document.getElementById('cue-fade-sec');
+  const lbl = document.getElementById('cue-fade-sec-val');
+  const val = Math.max(0, Math.min(8, Number(state.cueFadeSec) || 0));
+  if (slider) slider.value = val.toFixed(1);
+  if (lbl) lbl.textContent = `${val.toFixed(1)}s`;
+}
+
 export function renderCuesGrid() {
-  const grid = document.getElementById('cues-grid'); grid.innerHTML = '';
+  const grid = document.getElementById('cues-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
   cues.forEach((cue, idx) => {
     const isAct = state.activeCue === idx;
+    const isFading = isAct && state.cueFade.active;
+    const fadeVal = Math.max(0, Math.min(8, Number(cue.fadeSec ?? state.cueFadeSec) || 0));
     const btn = document.createElement('button');
     btn.className = `p-2 rounded-lg border text-left flex flex-col justify-between ${isAct ? 'bg-[#ff7a18]/20 border-[#ff7a18] text-white' : (cue.dmx ? 'bg-[#1a1e27] hover:bg-[#232836] border-[#2e3444] text-gray-200' : 'bg-[#13151b] border-dashed border-[#343b4a] text-gray-500')}`;
     btn.onclick = () => {
       if (state.recMode) {
         cues[idx].dmx = Array.from(state.dmx);
+        cues[idx].fadeSec = Math.max(0, Math.min(8, Number(state.cueFadeSec) || 0));
+        cues[idx].fixturesDmx = fixtures.length > 1 ? fixtures.map(fx => Array.from(fx.dmx)) : null;
+        state.activeCue = idx;
         state.recMode = false;
-        document.getElementById('btn-rec-cue').classList.remove('bg-red-600','text-white');
+        const rb = document.getElementById('btn-rec-cue');
+        if (rb) rb.classList.remove('bg-red-600','text-white');
         renderCuesGrid();
         scheduleSave();
       } else if (state.clearMode) {
         cues[idx].dmx = null;
+        cues[idx].fixturesDmx = null;
         state.clearMode = false;
-        document.getElementById('btn-clr-cue').classList.remove('bg-amber-600','text-black');
+        const cb = document.getElementById('btn-clr-cue');
+        if (cb) cb.classList.remove('bg-amber-600','text-black');
         renderCuesGrid();
         scheduleSave();
       } else if (cue.dmx) applyCue(idx);
     };
-    btn.innerHTML = `<div class="text-xs font-semibold truncate">${cue.name}</div><div class="text-[10px] font-mono-tech ${cue.dmx ? 'text-[#00d2ff]' : 'text-gray-500'}">${cue.dmx ? (isAct ? 'AKTÍV' : 'Betöltés') : 'Üres (REC)'}</div>`;
+    const statusTxt = cue.dmx ? (isFading ? 'Átúszás…' : (isAct ? 'AKTÍV' : 'Betöltés')) : 'Üres (REC)';
+    const badgeCls = cue.dmx ? (isFading ? 'text-amber-300' : 'text-[#00d2ff]') : 'text-gray-500';
+    btn.innerHTML = `<div class="flex items-center justify-between gap-1"><div class="text-xs font-semibold truncate">${cue.name}</div><span class="text-[9px] font-mono-tech px-1 py-0.5 rounded bg-[#0e1017] border border-[#2a3040] text-gray-300 shrink-0">${fadeVal.toFixed(1)}s</span></div><div class="text-[10px] font-mono-tech ${badgeCls}">${statusTxt}</div>`;
     grid.appendChild(btn);
   });
+  syncCueFadeUI();
 }
 
-export function applyCue(idx) {
-  const c = cues[idx]; if (!c || !c.dmx) return;
+export function applyCue(idx, opts = {}) {
+  const c = cues[idx];
+  if (!c || !c.dmx) return;
+  const proto = getActiveProtocol();
+  const hasPerFixture = Array.isArray(c.fixturesDmx) && c.fixturesDmx.length > 0 && state.rig.selectedIdx === -1;
+  const targets = hasPerFixture ? fixtures : getTargetFixtures();
+
+  const rawFade = opts.fadeSec !== undefined
+    ? Number(opts.fadeSec)
+    : (state.chaseFade ? Number(c.fadeSec ?? state.cueFadeSec) : 0);
+  let fadeSec = Number.isFinite(rawFade) ? Math.max(0, Math.min(8, rawFade)) : 0;
+  if (opts.maxFadeSec !== undefined && Number.isFinite(opts.maxFadeSec)) {
+    fadeSec = Math.min(fadeSec, Math.max(0, opts.maxFadeSec));
+  }
+
   state.activeCue = idx;
-  for (let i = 1; i <= 16; i++) setDMX(i, c.dmx[i]);
+  state.cueFadeSec = Math.max(0, Math.min(8, Number(c.fadeSec ?? state.cueFadeSec) || 0));
+
+  if (fadeSec <= 0.01) {
+    cancelCueFade();
+    targets.forEach((fx, tIdx) => {
+      const src = (hasPerFixture && Array.isArray(c.fixturesDmx[tIdx]) && c.fixturesDmx[tIdx].length >= 17)
+        ? c.fixturesDmx[tIdx]
+        : c.dmx;
+      for (let i = 1; i <= 16; i++) {
+        fx.dmx[i] = Math.max(0, Math.min(255, Math.round(Number(src[i]) || 0)));
+      }
+    });
+    const afx = getActiveFixture();
+    if (afx) {
+      for (let i = 1; i <= 16; i++) state.dmx[i] = afx.dmx[i];
+    }
+    syncAllFadersFromState();
+    syncXYPadVisual();
+    renderCuesGrid();
+    scheduleSave();
+    return;
+  }
+
+  // Smooth fade: apply discrete channels immediately (they animate via optical steppers),
+  // and interpolate continuous channels in stepCueFade(dt).
+  const tracks = [];
+  targets.forEach((fx, tIdx) => {
+    const src = (hasPerFixture && Array.isArray(c.fixturesDmx[tIdx]) && c.fixturesDmx[tIdx].length >= 17)
+      ? c.fixturesDmx[tIdx]
+      : c.dmx;
+    const fromArr = new Uint8Array(17);
+    const toArr = new Uint8Array(17);
+    for (let i = 1; i <= 16; i++) {
+      fromArr[i] = fx.dmx[i];
+      toArr[i] = Math.max(0, Math.min(255, Math.round(Number(src[i]) || 0)));
+    }
+    proto.forEach((spec, pIdx) => {
+      if (!CONTINUOUS_ROLES.has(spec.role)) {
+        fx.dmx[pIdx + 1] = toArr[pIdx + 1];
+      }
+    });
+    tracks.push({ fx, from: fromArr, to: toArr, maskedChannels: new Set() });
+  });
+
+  state.cueFade = {
+    active: true,
+    cueIdx: idx,
+    elapsed: 0,
+    duration: fadeSec,
+    tracks
+  };
+
+  const afx = getActiveFixture();
+  if (afx) {
+    for (let i = 1; i <= 16; i++) state.dmx[i] = afx.dmx[i];
+  }
+  const bar = document.getElementById('cue-fade-bar');
+  if (bar) bar.style.width = '1%';
+  syncAllFadersFromState();
+  syncXYPadVisual();
   renderCuesGrid();
+}
+
+export function stepCueFade(dt) {
+  const cf = state.cueFade;
+  if (!cf || !cf.active) return;
+
+  cf.elapsed += dt;
+  const duration = Math.max(0.01, cf.duration);
+  const progress = Math.min(1, cf.elapsed / duration);
+  const ease = progress * progress * (3 - 2 * progress);
+  const proto = getActiveProtocol();
+
+  for (let t = 0; t < cf.tracks.length; t++) {
+    const tr = cf.tracks[t];
+    for (let p = 0; p < proto.length; p++) {
+      const spec = proto[p];
+      if (!CONTINUOUS_ROLES.has(spec.role)) continue;
+      const ch = p + 1;
+      if (tr.maskedChannels.has(ch)) continue;
+      tr.fx.dmx[ch] = Math.round(tr.from[ch] + (tr.to[ch] - tr.from[ch]) * ease);
+    }
+  }
+
+  const afx = getActiveFixture();
+  if (afx) {
+    for (let i = 1; i <= 16; i++) state.dmx[i] = afx.dmx[i];
+  }
+  syncAllFadersFromState();
+  syncXYPadVisual();
+
+  const bar = document.getElementById('cue-fade-bar');
+  if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
+
+  if (progress >= 1) {
+    cf.active = false;
+    cf.tracks = [];
+    if (bar) bar.style.width = '0%';
+    renderCuesGrid();
+    scheduleSave();
+  }
+}
+
+export function goNextCue() {
+  const valid = cues.map((c, i) => (c && c.dmx) ? i : -1).filter(i => i >= 0);
+  if (!valid.length) return -1;
+  const curPos = valid.indexOf(state.activeCue);
+  const nextIdx = valid[(curPos + 1) % valid.length];
+  applyCue(nextIdx);
+  return nextIdx;
 }
 
 export function buildConsoleUI() {

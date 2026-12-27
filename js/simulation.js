@@ -15,7 +15,8 @@ import {
 } from './stage3d.js';
 import { updateEZNDDisplay } from './eznd21.js';
 import { renderInternalCanvas } from './internalView.js';
-import { applyCue, updateTelemetryUI } from './consoleUI.js';
+import { applyCue, stepCueFade, updateTelemetryUI } from './consoleUI.js';
+import { computeFixtureFx } from './fxEngine.js';
 
 const raycaster = new THREE.Raycaster();
 const tmpOrigin = new THREE.Vector3();
@@ -31,6 +32,9 @@ const tmpToCam = new THREE.Vector3();
 const tmpGlareCol = new THREE.Color();
 const WHITE_COLOR = new THREE.Color(0xffffff);
 let hazeAnimTime = 0;
+let fxPosClockRad = 0;
+let fxBeamClockRad = 0;
+const fxOut = { dPanDeg: 0, dTiltDeg: 0, dimMult: 1, dColorSlots: 0, hasPos: false, hasBeam: false };
 
 let lastHudDist = '';
 let lastHudDiam = '';
@@ -168,13 +172,29 @@ export function updateSimulation(dt) {
   // Chase Engine (advances cues across target fixtures)
   if (state.chasePlaying) {
     state.chaseTimer += dt;
-    if (state.chaseTimer >= 60 / state.chaseBpm) {
+    const beatSec = 60 / state.chaseBpm;
+    if (state.chaseTimer >= beatSec) {
       state.chaseTimer = 0;
       const valid = cues.map((c, i) => c.dmx ? i : -1).filter(i => i >= 0);
       if (valid.length) {
         state.chaseIdx = (state.chaseIdx + 1) % valid.length;
-        applyCue(valid[state.chaseIdx]);
+        applyCue(valid[state.chaseIdx], { maxFadeSec: Math.max(0.05, beatSec * 0.92) });
       }
+    }
+  }
+
+  // Smooth time-based Cue Fade interpolator
+  stepCueFade(dt);
+
+  // FX Engine phase clocks (pure CPU, zero GPU overhead)
+  if (state.fx && state.fx.enabled) {
+    const posHz = state.fx.posBpmSync ? (state.chaseBpm / 240) : state.fx.posSpeed;
+    const beamHz = state.fx.posBpmSync ? (state.chaseBpm / 120) : state.fx.beamSpeed;
+    if (state.fx.posShape !== 'off') {
+      fxPosClockRad = (fxPosClockRad + dt * posHz * Math.PI * 2) % (Math.PI * 2000);
+    }
+    if (state.fx.beamShape !== 'off') {
+      fxBeamClockRad = (fxBeamClockRad + dt * beamHz * Math.PI * 2) % (Math.PI * 2000);
     }
   }
 
@@ -262,6 +282,11 @@ export function updateSimulation(dt) {
           }
         }
 
+        // FX Engine (Shape Generator: Circle, Figure-8, Pan/Tilt Wave, Ballyhoo, Dim/Color)
+        computeFixtureFx(state.fx, i, count, fxPosClockRad, fxBeamClockRad, fxOut);
+        pDeg += fxOut.dPanDeg;
+        tDeg += fxOut.dTiltDeg;
+
         if (state.pers.rPAn) pDeg = -pDeg;
         if (state.pers.rTil) tDeg = -tDeg;
         if (fx.fault !== 'PAnE') fx.targetPanDeg = Math.max(-265, Math.min(265, pDeg));
@@ -270,7 +295,7 @@ export function updateSimulation(dt) {
         if (fx.fault !== 'CoEr') {
           const chCol = getDmxByRoleFor(dmx, 'color');
           if (chCol <= 127) {
-            const targetColor = chCol / 11.0;
+            const targetColor = ((chCol / 11.0) + fxOut.dColorSlots + 120) % 12;
             fx.colorWheelPos = stepWheelShortest(
               fx.colorWheelPos, targetColor, 12,
               14.0 * Math.max(0.25, sim.colorSpeedScale), 0.65, dt
@@ -348,7 +373,7 @@ export function updateSimulation(dt) {
           fx.shutterOpenAmount = stepValueSmooth(fx.shutterOpenAmount, targetShutter, isStrobe ? 30.0 : 12.0, 0.2, dt);
         }
 
-        const targetDimmer = (getDmxByRoleFor(dmx, 'dimmer') / 255) * (state.grandMaster / 255);
+        const targetDimmer = (getDmxByRoleFor(dmx, 'dimmer') / 255) * (state.grandMaster / 255) * fxOut.dimMult;
         fx.dimmerVal = stepValueSmooth(fx.dimmerVal, targetDimmer, 10.0, 0.15, dt);
       }
 
