@@ -1,0 +1,985 @@
+<!-- ... existing code ... -->
+    <div class="flex items-center gap-1.5">
+      <button id="btn-gobo-editor" class="px-2.5 py-1 rounded bg-purple-950/60 hover:bg-purple-900/60 border border-purple-400/50 text-purple-200 text-[11px] font-semibold flex items-center gap-1">
+        ⚙️ Gobo Tárcsa
+      </button>
+      <button id="btn-env-drawer" class="px-2.5 py-1 rounded bg-[#ff7a18]/20 hover:bg-[#ff7a18]/30 border border-[#ff7a18]/60 text-[#ff9a3c] text-[11px] font-semibold flex items-center gap-1">
+        ⚙ Tér beállításai
+      </button>
+<!-- ... existing code ... -->
+      <!-- Visual Gobo Thumbnails + Prism / Strobe -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2 flex flex-col justify-between">
+        <div>
+          <div class="text-xs font-semibold text-gray-200 mb-1.5 flex items-center justify-between">
+            <span>Gobokerék (CH11: 6+1) & Effektek</span>
+            <button id="btn-gobo-editor-pal" class="pill-btn text-[#ff9a3c] border-[#ff7a18]/50">⚙ Szerkesztés</button>
+          </div>
+          <div id="gobo-palette-grid" class="grid grid-cols-4 gap-1 mb-2"></div>
+        </div>
+<!-- ... existing code ... -->
+      <div id="cues-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1"></div>
+    </div>
+  </section>
+
+  <!-- GOBO TÁRCSA SZERKESZTŐ (GOBO KONFIGURÁTOR) MODÁLIS PANEL -->
+  <div id="gobo-editor-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#11131b] border border-[#343b4e] rounded-xl shadow-2xl w-full max-w-[1060px] max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-4 py-2.5 bg-[#171a24] border-b border-[#2a2f3c] shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="text-[#ff7a18] text-base">⚙️</span>
+          <div>
+            <div class="text-sm font-bold text-white tracking-wide">GOBO TÁRCSA SZERKESZTŐ <span class="text-[#00d2ff] font-mono-tech text-xs ml-1">MH-660 (6+1 FOGLALAT)</span></div>
+            <div class="text-[10px] text-gray-400">Válassz a 32 fém, dikroikus üveg és textúrált üveg gobo közül, vagy rendezd át őket Drag & Drop-pal!</div>
+          </div>
+        </div>
+        <button id="btn-close-gobo-editor" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-red-900/70 text-gray-300 hover:text-white text-xs font-bold">✕ Bezárás</button>
+      </div>
+
+      <!-- Modal Body: 2 Columns -->
+      <div class="flex-1 overflow-y-auto p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <!-- LEFT COLUMN: Installed 6+1 Gobo Wheel & Slots -->
+        <div class="lg:col-span-5 flex flex-col gap-2.5 bg-[#161922] border border-[#282d3b] rounded-lg p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[#ff7a18] uppercase tracking-wider">Beszerelt Gobótárcsa</span>
+            <span class="text-[10px] font-mono-tech text-gray-400">Slot 0: Nyitott (fix)</span>
+          </div>
+
+          <!-- Interactive 2D Gobo Wheel Graphic + Quick Presets -->
+          <div class="flex flex-col sm:flex-row items-center gap-3 bg-[#0d0f15] border border-[#242936] rounded-lg p-2.5">
+            <canvas id="gobo-wheel-editor-canvas" width="184" height="184" class="w-[170px] h-[170px] shrink-0 rounded-full cursor-pointer"></canvas>
+            <div class="flex-1 w-full space-y-1.5">
+              <div class="text-[10px] font-bold text-gray-300 uppercase">Gyors készlet sablonok:</div>
+              <div class="grid grid-cols-2 sm:grid-cols-1 gap-1">
+                <button data-gpreset="factory" class="pill-btn text-left">🏭 Gyári MH-660</button>
+                <button data-gpreset="club" class="pill-btn text-left">⚡ Klub & Beam (Fém)</button>
+                <button data-gpreset="theater" class="pill-btn text-left">🎭 Színház & Textúra (Üveg)</button>
+                <button data-gpreset="dichro" class="pill-btn text-left">🌈 Dikroikus Show</button>
+                <button data-gpreset="random" class="pill-btn text-left text-[#00d2ff]">🎲 Véletlenszerű (6 db)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 6 Editable Slots List -->
+          <div id="gobo-slots-list" class="space-y-1.5 flex-1"></div>
+        </div>
+
+        <!-- RIGHT COLUMN: 32-Gobo Catalog -->
+        <div class="lg:col-span-7 flex flex-col gap-2.5 bg-[#161922] border border-[#282d3b] rounded-lg p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1 flex-wrap" id="gobo-cat-filters">
+              <button data-gcat="all" class="pill-btn active">Összes (32)</button>
+              <button data-gcat="metal" class="pill-btn">Fém (18)</button>
+              <button data-gcat="dichroic" class="pill-btn">Dikroikus üveg (9)</button>
+              <button data-gcat="textured" class="pill-btn">Textúrált üveg (5)</button>
+            </div>
+            <input id="gobo-search-input" type="text" placeholder="Keresés név szerint..." class="bg-[#0c0e14] border border-[#323848] rounded-md px-2.5 py-1 text-xs text-gray-200 outline-none focus:border-[#00d2ff] w-full sm:w-44" />
+          </div>
+
+          <div class="text-[10px] text-gray-400">
+            Kattints egy gobóra a katalógusban, hogy bekerüljön a kiválasztott (<b id="gobo-target-slot-lbl" class="text-[#ff7a18]">Gobo #1</b>) foglalatba, vagy húzd rá (Drag & Drop) bármelyik helyre!
+          </div>
+
+          <!-- 4-Column Catalog Grid -->
+          <div id="gobo-catalog-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 overflow-y-auto pr-1 max-h-[470px]"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script type="module">
+// ... existing code ...
+// Exact 12-slot MH-660 Color Wheel (Service Manual Sheet 9/1 - 9/12)
+const MH_COLORS = [
+  { name: 'Fehér (Nyitott)', hex: '#ffffff', dmx: 0 },
+  { name: 'Narancs',         hex: '#ff6e00', dmx: 11 },
+  { name: 'Sötétzöld',       hex: '#007a2f', dmx: 22 },
+  { name: 'Piros',           hex: '#ff1122', dmx: 33 },
+  { name: 'Cián',            hex: '#00d8ff', dmx: 44 },
+  { name: 'Világoszöld',     hex: '#55ee44', dmx: 55 },
+  { name: 'Magenta',         hex: '#ff00bb', dmx: 66 },
+  { name: 'Kék',             hex: '#1a55ff', dmx: 77 },
+  { name: 'Sárga',           hex: '#ffee00', dmx: 88 },
+  { name: 'Zöld',            hex: '#00cc33', dmx: 99 },
+  { name: 'Rózsaszín',       hex: '#ff66aa', dmx: 110 },
+  { name: 'Sötétkék / UV',   hex: '#2a00cc', dmx: 121 }
+];
+
+// 32-Gobo Rich Catalog (18 Metal, 9 Dichroic Glass, 5 Textured Glass)
+const GOBO_CATALOG = [
+  // 18 FÉM GOBO (type: 'metal')
+  { id: 'metal_star5',        name: '5-ágú csillag',        type: 'metal' },
+  { id: 'metal_turbine',      name: '6-lapátos turbina',    type: 'metal' },
+  { id: 'metal_dots19',       name: '19 pontos mátrix',     type: 'metal' },
+  { id: 'metal_bars_diamond', name: '5 réses rács + gyémánt', type: 'metal' },
+  { id: 'metal_biohazard',    name: '3-lapátos sugár',      type: 'metal' },
+  { id: 'metal_bullseye',     name: 'Koncentrikus gyűrűk',  type: 'metal' },
+  { id: 'metal_tri_grid',     name: 'Háromszög prizmarács', type: 'metal' },
+  { id: 'metal_moon_stars',   name: 'Félhold és csillagok', type: 'metal' },
+  { id: 'metal_beam_line',    name: 'Fényhasáb (Vonal)',    type: 'metal' },
+  { id: 'metal_spiderweb',    name: 'Pókháló',              type: 'metal' },
+  { id: 'metal_foliage',      name: 'Lombkorona (Foliage)', type: 'metal' },
+  { id: 'metal_window',       name: 'Íves ablakrács',       type: 'metal' },
+  { id: 'metal_gear',         name: 'Fogaskerék',           type: 'metal' },
+  { id: 'metal_sunburst',     name: 'Napkorong (12 sugár)', type: 'metal' },
+  { id: 'metal_honeycomb',    name: 'Méhsejt (Hatszög)',    type: 'metal' },
+  { id: 'metal_crosshair',    name: '4-es kvadráns kapu',   type: 'metal' },
+  { id: 'metal_spiral',       name: 'Tribal spirál',        type: 'metal' },
+  { id: 'metal_starfield',    name: 'Csillagmező (Pinholes)', type: 'metal' },
+
+  // 9 DIKROIKUS ÜVEG GOBO (type: 'dichroic')
+  { id: 'dichro_rosette',     name: 'Dikroikus rozetta',    type: 'dichroic' },
+  { id: 'dichro_stained',     name: 'Ólomüveg mozaik',      type: 'dichroic' },
+  { id: 'dichro_sunset',      name: 'Naplemente hullám',    type: 'dichroic' },
+  { id: 'dichro_crystal',     name: 'Prizma kristály',      type: 'dichroic' },
+  { id: 'dichro_lava',        name: 'Tűz & Láva',           type: 'dichroic' },
+  { id: 'dichro_ice',         name: 'Jégkristály',          type: 'dichroic' },
+  { id: 'dichro_neon_rings',  name: 'Neon gyűrűk',          type: 'dichroic' },
+  { id: 'dichro_galaxy',      name: 'Galaxis örvény',       type: 'dichroic' },
+  { id: 'dichro_checker',     name: 'Szivárvány mátrix',    type: 'dichroic' },
+
+  // 5 TEXTÚRÁLT ÜVEG GOBO (type: 'textured')
+  { id: 'tex_spiral',         name: 'Textúrált üveg spirál', type: 'textured' },
+  { id: 'tex_water',          name: 'Vízfodrozódás (Ripple)', type: 'textured' },
+  { id: 'tex_flame',          name: 'Láng textúra (Flame)',  type: 'textured' },
+  { id: 'tex_frost',          name: 'Tört jég (Cracked Ice)', type: 'textured' },
+  { id: 'tex_cloud',          name: 'Felhő / Köd Breakup',   type: 'textured' }
+];
+
+const GOBO_BY_ID = Object.fromEntries(GOBO_CATALOG.map(g => [g.id, g]));
+const GOBO_OPEN = { id: 'open', name: 'Nyitott', type: 'open' };
+
+const GOBO_PRESETS = {
+  factory: ['dichro_rosette', 'tex_spiral', 'metal_star5', 'metal_turbine', 'metal_dots19', 'metal_bars_diamond'],
+  club:    ['metal_beam_line', 'metal_turbine', 'metal_biohazard', 'metal_bullseye', 'metal_star5', 'metal_crosshair'],
+  theater: ['tex_water', 'tex_flame', 'tex_frost', 'tex_cloud', 'metal_foliage', 'metal_window'],
+  dichro:  ['dichro_rosette', 'dichro_stained', 'dichro_sunset', 'dichro_crystal', 'dichro_lava', 'dichro_galaxy']
+};
+
+function loadInstalledGobos() {
+  try {
+    const raw = localStorage.getItem('mh660_custom_gobos_v1');
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length === 6 && arr.every(id => GOBO_BY_ID[id])) return arr;
+    }
+  } catch (e) {}
+  return [...GOBO_PRESETS.factory];
+}
+
+let installedGobos = loadInstalledGobos();
+let selectedEditorSlot = 1; // 1..6
+let goboFilterCat = 'all';
+let goboSearchQuery = '';
+const goboCanvasCache = new Map();
+
+function getGoboForSlot(slotIdx) {
+  if (slotIdx <= 0) return GOBO_OPEN;
+  return GOBO_BY_ID[installedGobos[Math.min(5, slotIdx - 1)]] || GOBO_OPEN;
+}
+
+function getSlotDmxCenter(slotIdx) {
+  return slotIdx * 32 + 16; // 0:16, 1:48, 2:80, 3:112, 4:144, 5:176, 6:208
+}
+// ... existing code ...
+// Draw any single gobo centered at (0,0) with radius r onto opaque black
+function drawGoboPatternById(ctx, goboId, r) {
+  ctx.save();
+  if (goboId === 'open') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // === 18 METAL GOBOS ===
+  else if (goboId === 'metal_star5') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const rad = i % 2 === 0 ? r * 0.64 : r * 0.26;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.065; ctx.setLineDash([r * 0.16, r * 0.11]);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    for (let i = 0; i < 5; i++) {
+      const a = ((i + 0.5) / 5) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62, r * 0.085, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (goboId === 'metal_turbine') {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 6; i++) {
+      ctx.save(); ctx.rotate((i / 6) * Math.PI * 2);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.22, -r * 0.06);
+      ctx.quadraticCurveTo(r * 0.56, -r * 0.30, r * 0.92, -r * 0.05);
+      ctx.arc(0, 0, r * 0.92, -0.05, 0.30);
+      ctx.quadraticCurveTo(r * 0.54, r * 0.02, r * 0.22, r * 0.10);
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'metal_dots19') {
+    ctx.fillStyle = '#ffffff';
+    const dotR = r * 0.088;
+    ctx.beginPath(); ctx.arc(0, 0, dotR * 1.15, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.40, Math.sin(a) * r * 0.40, dotR, 0, Math.PI * 2); ctx.fill();
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, dotR * 0.92, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (goboId === 'metal_bars_diamond') {
+    ctx.fillStyle = '#ffffff';
+    const barW = r * 0.125;
+    for (let i = -2; i <= 2; i++) ctx.fillRect(i * r * 0.32 - barW / 2, -r * 0.92, barW, r * 1.84);
+    ctx.fillStyle = '#000000';
+    ctx.beginPath(); ctx.moveTo(0, -r * 0.48); ctx.lineTo(r * 0.48, 0); ctx.lineTo(0, r * 0.48); ctx.lineTo(-r * 0.48, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(0, -r * 0.32); ctx.lineTo(r * 0.32, 0); ctx.lineTo(0, r * 0.32); ctx.lineTo(-r * 0.32, 0); ctx.closePath(); ctx.fill();
+  } else if (goboId === 'metal_biohazard') {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.42, Math.sin(a) * r * 0.42, r * 0.38, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#000000';
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.56, Math.sin(a) * r * 0.56, r * 0.25, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.06;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2); ctx.stroke();
+  } else if (goboId === 'metal_bullseye') {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.09;
+    [0.24, 0.47, 0.70, 0.91].forEach(f => { ctx.beginPath(); ctx.arc(0, 0, r * f, 0, Math.PI * 2); ctx.stroke(); });
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = r * 0.07;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * r * 0.15, Math.sin(a) * r * 0.15); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); ctx.stroke();
+    }
+  } else if (goboId === 'metal_tri_grid') {
+    ctx.fillStyle = '#ffffff';
+    const s = r * 0.36;
+    for (let row = -3; row <= 3; row++) {
+      for (let col = -3; col <= 3; col++) {
+        const cx = col * s + (row % 2 ? s * 0.5 : 0);
+        const cy = row * s * 0.86;
+        if (Math.hypot(cx, cy) > r * 0.78) continue;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - s * 0.42); ctx.lineTo(cx + s * 0.38, cy + s * 0.30); ctx.lineTo(cx - s * 0.38, cy + s * 0.30);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  } else if (goboId === 'metal_moon_stars') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(-r * 0.16, 0, r * 0.56, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000000';
+    ctx.beginPath(); ctx.arc(r * 0.08, -r * 0.10, r * 0.48, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    const stars = [[0.42,-0.45,0.12],[0.62,-0.10,0.09],[0.38,0.22,0.10],[0.55,0.48,0.08],[0.15,0.58,0.07],[0.12,-0.62,0.08],[0.70,0.22,0.06]];
+    stars.forEach(([sx, sy, sr]) => {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rad = i % 2 === 0 ? r * sr : r * sr * 0.38;
+        if (i === 0) ctx.moveTo(sx * r + Math.cos(a) * rad, sy * r + Math.sin(a) * rad);
+        else ctx.lineTo(sx * r + Math.cos(a) * rad, sy * r + Math.sin(a) * rad);
+      }
+      ctx.closePath(); ctx.fill();
+    });
+  } else if (goboId === 'metal_beam_line') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(-r * 0.94, -r * 0.085, r * 1.88, r * 0.17, r * 0.08);
+    ctx.fill();
+  } else if (goboId === 'metal_spiderweb') {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.04;
+    const spokes = 10;
+    for (let i = 0; i < spokes; i++) {
+      const a = (i / spokes) * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.95); ctx.stroke();
+    }
+    [0.24, 0.46, 0.68, 0.88].forEach(rad => {
+      for (let i = 0; i < spokes; i++) {
+        const a0 = (i / spokes) * Math.PI * 2, a1 = ((i + 1) / spokes) * Math.PI * 2, am = (a0 + a1) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a0) * r * rad, Math.sin(a0) * r * rad);
+        ctx.quadraticCurveTo(Math.cos(am) * r * rad * 0.86, Math.sin(am) * r * rad * 0.86, Math.cos(a1) * r * rad, Math.sin(a1) * r * rad);
+        ctx.stroke();
+      }
+    });
+  } else if (goboId === 'metal_foliage') {
+    ctx.fillStyle = '#ffffff';
+    const leaves = [
+      [-0.45,-0.35,0.22,0.11,0.4],[0.10,-0.55,0.24,0.12,-0.5],[0.52,-0.25,0.20,0.10,0.8],
+      [-0.60,0.15,0.23,0.11,-0.3],[-0.10,-0.05,0.25,0.12,0.2],[0.38,0.18,0.24,0.11,-0.7],
+      [-0.35,0.52,0.22,0.11,0.6],[0.18,0.58,0.21,0.10,-0.2],[0.62,0.42,0.16,0.08,0.9],
+      [-0.18,-0.62,0.16,0.08,1.1],[-0.62,-0.12,0.15,0.08,-0.9],[0.15,0.28,0.16,0.08,0.5]
+    ];
+    leaves.forEach(([lx, ly, rx, ry, rot]) => {
+      ctx.save(); ctx.translate(lx * r, ly * r); ctx.rotate(rot);
+      ctx.beginPath(); ctx.ellipse(0, 0, rx * r, ry * r, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    });
+  } else if (goboId === 'metal_window') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, -r * 0.15, r * 0.65, Math.PI, 0);
+    ctx.lineTo(r * 0.65, r * 0.72); ctx.lineTo(-r * 0.65, r * 0.72); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(-r * 0.045, -r * 0.85, r * 0.09, r * 1.65);
+    ctx.fillRect(-r * 0.70, -r * 0.18, r * 1.40, r * 0.09);
+    ctx.fillRect(-r * 0.70, r * 0.28, r * 1.40, r * 0.09);
+  } else if (goboId === 'metal_gear') {
+    ctx.fillStyle = '#ffffff';
+    const teeth = 12;
+    ctx.beginPath();
+    for (let i = 0; i < teeth * 4; i++) {
+      const a = (i / (teeth * 4)) * Math.PI * 2;
+      const rad = (i % 4 === 1 || i % 4 === 2) ? r * 0.92 : r * 0.72;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#000000';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 6; i++) {
+      ctx.save(); ctx.rotate((i / 6) * Math.PI * 2);
+      ctx.fillRect(-r * 0.06, 0, r * 0.12, r * 0.56); ctx.restore();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.20, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(0, 0, r * 0.09, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'metal_sunburst') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.30, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 12; i++) {
+      ctx.save(); ctx.rotate((i / 12) * Math.PI * 2);
+      ctx.beginPath(); ctx.moveTo(r * 0.36, -r * 0.08); ctx.lineTo(r * 0.94, 0); ctx.lineTo(r * 0.36, r * 0.08); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  } else if (goboId === 'metal_honeycomb') {
+    ctx.fillStyle = '#ffffff';
+    const hr = r * 0.20, dx = hr * 1.85, dy = hr * 1.60;
+    for (let row = -3; row <= 3; row++) {
+      for (let col = -3; col <= 3; col++) {
+        const cx = col * dx + (row % 2 ? dx / 2 : 0), cy = row * dy;
+        if (Math.hypot(cx, cy) > r * 0.78) continue;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+          if (i === 0) ctx.moveTo(cx + Math.cos(a) * hr * 0.84, cy + Math.sin(a) * hr * 0.84);
+          else ctx.lineTo(cx + Math.cos(a) * hr * 0.84, cy + Math.sin(a) * hr * 0.84);
+        }
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  } else if (goboId === 'metal_crosshair') {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 4; i++) {
+      const a0 = (i / 4) * Math.PI * 2 + 0.16, a1 = ((i + 1) / 4) * Math.PI * 2 - 0.16;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.88, a0, a1);
+      ctx.arc(0, 0, r * 0.34, a1, a0, true);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.05;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.stroke();
+  } else if (goboId === 'metal_spiral') {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.12; ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const baseA = (i / 3) * Math.PI * 2;
+      ctx.beginPath();
+      for (let t = 0.14; t <= 0.90; t += 0.03) {
+        const a = baseA + t * 3.4;
+        if (t === 0.14) ctx.moveTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+        else ctx.lineTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+      }
+      ctx.stroke();
+    }
+  } else if (goboId === 'metal_starfield') {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 1; i <= 46; i++) {
+      const a = i * 2.399963; // golden angle
+      const rad = Math.sqrt(i / 46) * r * 0.90;
+      const sr = r * (0.025 + ((i * 7) % 5) * 0.011);
+      ctx.beginPath(); ctx.arc(Math.cos(a) * rad, Math.sin(a) * rad, sr, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // === 9 DICHROIC MULTICOLOR GLASS GOBOS ===
+  else if (goboId === 'dichro_rosette') {
+    const petals = ['#ff2a55', '#00e5ff', '#ffdd00', '#7c4dff', '#00ff88', '#ff6d00', '#ff44cc', '#44aaff'];
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = petals[i];
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r * 0.96, (i / 8) * Math.PI * 2, ((i + 1) / 8) * Math.PI * 2);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = r * (14 / 224);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffd700'; ctx.beginPath(); ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'dichro_stained') {
+    const cols = ['#e11d48', '#2563eb', '#f59e0b', '#10b981', '#9333ea', '#06b6d4', '#f97316', '#ec4899'];
+    for (let i = 0; i < 8; i++) {
+      const a0 = (i / 8) * Math.PI * 2, a1 = ((i + 1) / 8) * Math.PI * 2;
+      ctx.fillStyle = cols[i];
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r * 0.94, a0, a1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = cols[(i + 3) % 8];
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r * 0.56, a0, a1); ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = r * 0.055;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(0, -r * 0.26); ctx.lineTo(r * 0.26, 0); ctx.lineTo(0, r * 0.26); ctx.lineTo(-r * 0.26, 0); ctx.closePath(); ctx.fill();
+    ctx.stroke();
+  } else if (goboId === 'dichro_sunset') {
+    const bands = ['#6d28d9', '#db2777', '#ef4444', '#f97316', '#facc15', '#fef08a'];
+    bands.forEach((col, i) => {
+      const y0 = -r + (i / bands.length) * (2 * r);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(-r, y0);
+      for (let x = -r; x <= r; x += r * 0.1) {
+        ctx.lineTo(x, y0 + Math.sin(x / r * 3.5 + i) * r * 0.09);
+      }
+      ctx.lineTo(r, r); ctx.lineTo(-r, r); ctx.closePath(); ctx.fill();
+    });
+  } else if (goboId === 'dichro_crystal') {
+    const shards = [
+      ['#00e5ff', [[0,0],[0.9,-0.2],[0.5,-0.8]]], ['#3b82f6', [[0,0],[0.5,-0.8],[-0.3,-0.9]]],
+      ['#a855f7', [[0,0],[-0.3,-0.9],[-0.9,-0.3]]], ['#14b8a6', [[0,0],[-0.9,-0.3],[-0.7,0.6]]],
+      ['#f59e0b', [[0,0],[-0.7,0.6],[0.1,0.95]]], ['#ec4899', [[0,0],[0.1,0.95],[0.85,0.5]]],
+      ['#38bdf8', [[0,0],[0.85,0.5],[0.9,-0.2]]]
+    ];
+    shards.forEach(([col, pts]) => {
+      ctx.fillStyle = col; ctx.strokeStyle = '#000000'; ctx.lineWidth = r * 0.04;
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => idx === 0 ? ctx.moveTo(x * r, y * r) : ctx.lineTo(x * r, y * r));
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    });
+  } else if (goboId === 'dichro_lava') {
+    const g = ctx.createRadialGradient(0, 0, r * 0.05, 0, 0, r);
+    g.addColorStop(0, '#fef08a'); g.addColorStop(0.35, '#f97316'); g.addColorStop(0.75, '#dc2626'); g.addColorStop(1, '#450a0a');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0a0505';
+    const rocks = [[-0.4,-0.3,0.22],[0.35,-0.4,0.20],[0.45,0.25,0.24],[-0.35,0.42,0.22],[0.02,0.05,0.16]];
+    rocks.forEach(([rx, ry, rr]) => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + rx;
+        const rad = rr * r * (0.75 + (i % 2) * 0.35);
+        if (i === 0) ctx.moveTo(rx * r + Math.cos(a) * rad, ry * r + Math.sin(a) * rad);
+        else ctx.lineTo(rx * r + Math.cos(a) * rad, ry * r + Math.sin(a) * rad);
+      }
+      ctx.closePath(); ctx.fill();
+    });
+  } else if (goboId === 'dichro_ice') {
+    for (let i = 0; i < 6; i++) {
+      ctx.save(); ctx.rotate((i / 6) * Math.PI * 2);
+      ctx.strokeStyle = i % 2 === 0 ? '#e0f2fe' : '#38bdf8';
+      ctx.lineWidth = r * 0.075; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 0.90, 0); ctx.stroke();
+      ctx.lineWidth = r * 0.05; ctx.strokeStyle = '#00e5ff';
+      [0.42, 0.68].forEach(d => {
+        ctx.beginPath(); ctx.moveTo(r * d, 0); ctx.lineTo(r * (d + 0.16), -r * 0.16);
+        ctx.moveTo(r * d, 0); ctx.lineTo(r * (d + 0.16), r * 0.16); ctx.stroke();
+      });
+      ctx.restore();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.14, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'dichro_neon_rings') {
+    const rings = [['#ff00cc', 0.86], ['#00e5ff', 0.66], ['#84cc16', 0.46], ['#facc15', 0.26]];
+    rings.forEach(([col, rad]) => {
+      ctx.strokeStyle = col; ctx.lineWidth = r * 0.11;
+      ctx.beginPath(); ctx.arc(0, 0, r * rad, 0, Math.PI * 2); ctx.stroke();
+    });
+  } else if (goboId === 'dichro_galaxy') {
+    const armCols = ['#38bdf8', '#c084fc', '#f472b6', '#2dd4bf'];
+    for (let i = 0; i < 4; i++) {
+      const baseA = (i / 4) * Math.PI * 2;
+      ctx.strokeStyle = armCols[i]; ctx.lineWidth = r * 0.13; ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let t = 0.12; t <= 0.92; t += 0.03) {
+        const a = baseA + t * 2.8;
+        if (t === 0.12) ctx.moveTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+        else ctx.lineTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'dichro_checker') {
+    const pal = ['#ef4444','#f97316','#facc15','#22c55e','#06b6d4','#3b82f6','#a855f7','#ec4899'];
+    const n = 6, step = (2 * r) / n;
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        ctx.fillStyle = pal[(row * 3 + col) % pal.length];
+        ctx.fillRect(-r + col * step + r * 0.025, -r + row * step + r * 0.025, step - r * 0.05, step - r * 0.05);
+      }
+    }
+  }
+
+  // === 5 TEXTURED / BREAKUP GLASS GOBOS ===
+  else if (goboId === 'tex_spiral') {
+    for (let i = 0; i < 10; i++) {
+      const baseA = (i / 10) * Math.PI * 2;
+      ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : '#bceeff';
+      ctx.lineWidth = r * 0.115; ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let t = 0.22; t <= 0.94; t += 0.04) {
+        const a = baseA + (t - 0.22) * 2.1;
+        if (t === 0.22) ctx.moveTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+        else ctx.lineTo(Math.cos(a) * t * r, Math.sin(a) * t * r);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(0, 0, r * 0.19, 0, Math.PI * 2); ctx.fill();
+  } else if (goboId === 'tex_water') {
+    const centers = [[-0.25, -0.20], [0.30, 0.22], [-0.10, 0.35]];
+    ctx.globalCompositeOperation = 'lighter';
+    centers.forEach(([cx, cy]) => {
+      for (let k = 1; k <= 5; k++) {
+        ctx.strokeStyle = `rgba(220,245,255,${0.48 - k * 0.06})`;
+        ctx.lineWidth = r * 0.065;
+        ctx.beginPath(); ctx.arc(cx * r, cy * r, k * r * 0.19, 0, Math.PI * 2); ctx.stroke();
+      }
+    });
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (goboId === 'tex_flame') {
+    for (let i = -3; i <= 3; i++) {
+      const bx = i * r * 0.24;
+      const g = ctx.createLinearGradient(bx, r * 0.85, bx, -r * 0.85);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.55, 'rgba(220,220,220,0.65)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(bx - r * 0.14, r * 0.9);
+      ctx.quadraticCurveTo(bx - r * 0.18 + Math.sin(i) * r * 0.12, 0, bx + Math.cos(i) * r * 0.08, -r * (0.65 + (Math.abs(i) % 2) * 0.22));
+      ctx.quadraticCurveTo(bx + r * 0.18, 0, bx + r * 0.14, r * 0.9);
+      ctx.closePath(); ctx.fill();
+    }
+  } else if (goboId === 'tex_frost') {
+    ctx.fillStyle = '#d8e6f2';
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = r * 0.045;
+    const pts = [[0,0],[-0.4,-0.5],[0.45,-0.4],[0.6,0.2],[0.1,0.6],[-0.55,0.35],[-0.75,-0.1]];
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        if (Math.hypot(pts[i][0]-pts[j][0], pts[i][1]-pts[j][1]) < 0.85) {
+          ctx.beginPath(); ctx.moveTo(pts[i][0]*r, pts[i][1]*r); ctx.lineTo(pts[j][0]*r, pts[j][1]*r); ctx.stroke();
+        }
+      }
+    }
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = r * 0.02;
+    pts.forEach(([x, y]) => { ctx.beginPath(); ctx.moveTo(x*r, y*r); ctx.lineTo(x*r*1.5, y*r*1.5); ctx.stroke(); });
+  } else if (goboId === 'tex_cloud') {
+    const puffs = [[-0.35,-0.25,0.42],[0.28,-0.32,0.38],[0.40,0.18,0.44],[-0.25,0.32,0.40],[0.0,0.0,0.36],[-0.55,0.08,0.30]];
+    puffs.forEach(([px, py, pr]) => {
+      const g = ctx.createRadialGradient(px*r, py*r, pr*r*0.1, px*r, py*r, pr*r);
+      g.addColorStop(0, 'rgba(255,255,255,0.85)'); g.addColorStop(0.55, 'rgba(200,210,225,0.40)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(px*r, py*r, pr*r, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  ctx.restore();
+}
+
+function getCachedGoboCanvas(goboId) {
+  if (goboCanvasCache.has(goboId)) return goboCanvasCache.get(goboId);
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, 512, 512);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(256, 256, 224, 0, Math.PI * 2); ctx.clip();
+  ctx.translate(256, 256);
+  drawGoboPatternById(ctx, goboId, 224);
+  ctx.restore();
+  goboCanvasCache.set(goboId, c);
+  return c;
+}
+
+function liftColorHex(hex, floorFrac) {
+// ... existing code ...
+  const gPos = ((state.goboWheelPos % 7) + 7) % 7;
+  const gIdxA = Math.floor(gPos) % 7;
+  const gIdxB = (gIdxA + 1) % 7;
+  const gFrac = gPos - Math.floor(gPos);
+  const gObjA = getGoboForSlot(gIdxA);
+  const gObjB = getGoboForSlot(gIdxB);
+  const gCanvA = getCachedGoboCanvas(gObjA.id);
+  const gCanvB = getCachedGoboCanvas(gObjB.id);
+
+  if (gFrac < 0.01) {
+    goboCtx.save();
+    goboCtx.translate(CX, CY);
+    goboCtx.rotate(state.goboAngle);
+    goboCtx.drawImage(gCanvA, -CX, -CY);
+    goboCtx.restore();
+  } else {
+    // Gobo Wheel Scroll: slide gIdxA out left and gIdxB in from right
+    const shift = gFrac * (R * 2.15);
+    goboCtx.save();
+    goboCtx.translate(CX - shift, CY);
+    goboCtx.rotate(state.goboAngle);
+    goboCtx.drawImage(gCanvA, -CX, -CY);
+    goboCtx.restore();
+
+    goboCtx.save();
+    goboCtx.translate(CX + (R * 2.15 - shift), CY);
+    goboCtx.rotate(state.goboAngle);
+    goboCtx.drawImage(gCanvB, -CX, -CY);
+    goboCtx.restore();
+  }
+  goboCtx.restore();
+
+  // --- PASS 2: COLOR WHEEL + MULTIPLY (colorCanvas -> workCanvas) ---
+  const cPos = ((state.colorWheelPos % 12) + 12) % 12;
+  const cIdxA = Math.floor(cPos) % 12;
+  const cIdxB = (cIdxA + 1) % 12;
+  const cFrac = cPos - Math.floor(cPos);
+  const colA = MH_COLORS[cIdxA], colB = MH_COLORS[cIdxB];
+  const isDichroActive = (gObjA.type === 'dichroic' && gFrac < 0.5) || (gObjB.type === 'dichroic' && gFrac >= 0.5);
+
+  colorCtx.globalCompositeOperation = 'source-over';
+  colorCtx.filter = 'none';
+  const fillA = (isDichroActive && cIdxA !== 0) ? liftColorHex(colA.hex, 0.28) : colA.hex;
+  const fillB = (isDichroActive && cIdxB !== 0) ? liftColorHex(colB.hex, 0.28) : colB.hex;
+// ... existing code ...
+  // Pre-generate mini textures for 3D internal gobo wheel
+  for (let i = 0; i < 7; i++) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    goboMiniTextures.push(tex);
+  }
+  updateInternalGoboWheelTextures();
+// ... existing code ...
+  document.getElementById('preview-gobo-lbl').textContent = `G${gIdx}: ${getGoboForSlot(gIdx).name}`;
+}
+
+function updateInternalGoboWheelTextures() {
+  for (let i = 0; i < 7; i++) {
+    const tex = goboMiniTextures[i];
+    if (!tex) continue;
+    const c = tex.image;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#14171f'; ctx.fillRect(0, 0, 128, 128);
+    ctx.save(); ctx.translate(64, 64);
+    drawGoboPatternById(ctx, getGoboForSlot(i).id, 54);
+    ctx.restore();
+    tex.needsUpdate = true;
+  }
+}
+// ... existing code ...
+  if (role === 'gobo') return val < 224 ? getGoboForSlot(Math.min(6, Math.floor(val / 32))).name.slice(0, 8) : 'SCROLL';
+// ... existing code ...
+function showDmxTooltip(e, chNum, spec) {
+  const tt = document.getElementById('dmx-tooltip');
+  const val = state.dmx[chNum];
+  const dmxAddr = state.consolePatch + chNum - 1;
+  let rangesHtml = spec.ranges;
+  if (spec.role === 'gobo') {
+    const lines = ['0–31: Nyitott'];
+    for (let s = 1; s <= 6; s++) lines.push(`${s*32}–${s*32+31}: #${s} ${getGoboForSlot(s).name}`);
+    lines.push('224–255: Folytonos görgetés');
+    rangesHtml = lines.join(' | ');
+  }
+  tt.innerHTML = `
+    <div class="flex items-center justify-between gap-3 border-b border-[#2a2f3c] pb-1 mb-1">
+      <span class="font-mono-tech font-bold text-[#ff7a18]">CH ${String(chNum).padStart(2,'0')} (DMX ${String(dmxAddr).padStart(3,'0')})</span>
+      <span class="font-mono-tech text-[#00d2ff] font-bold">${val} (${Math.round((val/255)*100)}%)</span>
+    </div>
+    <div class="font-semibold text-white">${spec.fullHu}</div>
+    <div class="text-[10px] text-gray-400 mb-1.5">${spec.fullEn}</div>
+    <div class="text-[10px] font-mono-tech text-emerald-400 mb-1">Aktív: ${decodeRoleLabel(spec.role, val)}</div>
+    <div class="text-[10px] text-gray-300 bg-[#171a24] border border-[#2a2f3c] rounded p-1.5 leading-snug">${rangesHtml}</div>
+  `;
+  tt.style.display = 'block';
+  moveDmxTooltip(e);
+}
+// ... existing code ...
+  // Visual Gobo Thumbnails drawn from the EXACT same drawGoboPatternById renderer!
+  buildGoboPaletteGrid();
+
+  renderCuesGrid();
+// ... existing code ...
+  syncXYPadVisual();
+}
+
+function buildGoboPaletteGrid() {
+  const gGrid = document.getElementById('gobo-palette-grid');
+  gGrid.innerHTML = '';
+  for (let slot = 0; slot <= 6; slot++) {
+    const g = getGoboForSlot(slot);
+    const btn = document.createElement('button');
+    btn.className = 'flex flex-col items-center justify-center p-1 rounded bg-[#12141a] hover:bg-[#232834] border border-[#2d3340] text-[9px] gap-0.5';
+    btn.onclick = () => setDMXByRole('gobo', getSlotDmxCenter(slot));
+    const thumb = document.createElement('canvas');
+    thumb.width = 40; thumb.height = 40;
+    thumb.className = 'w-7 h-7 rounded-full border border-[#3a4254] bg-black';
+    const tCtx = thumb.getContext('2d');
+    tCtx.fillStyle = '#000'; tCtx.fillRect(0, 0, 40, 40);
+    tCtx.save(); tCtx.translate(20, 20); drawGoboPatternById(tCtx, g.id, 18); tCtx.restore();
+    const lbl = document.createElement('span');
+    lbl.className = 'text-gray-300 truncate w-full text-center';
+    lbl.textContent = slot === 0 ? 'Nyitott' : `${slot}. ${g.name}`;
+    btn.append(thumb, lbl);
+    gGrid.appendChild(btn);
+  }
+}
+
+/* ============================================================================
+   7B. GOBO TÁRCSA SZERKESZTŐ (GOBO KONFIGURÁTOR) LOGIKA
+   ============================================================================ */
+function saveAndSyncInstalledGobos() {
+  try { localStorage.setItem('mh660_custom_gobos_v1', JSON.stringify(installedGobos)); } catch (e) {}
+  updateInternalGoboWheelTextures();
+  buildGoboPaletteGrid();
+  const proto = getActiveProtocol();
+  const gCh = proto.findIndex(p => p.role === 'gobo') + 1;
+  if (gCh > 0) setDMX(gCh, state.dmx[gCh]);
+  renderGoboEditorModal();
+}
+
+function typeBadgeHTML(type) {
+  if (type === 'metal') return '<span class="px-1 py-0.2 rounded text-[8px] font-bold bg-slate-700 text-slate-200">FÉM</span>';
+  if (type === 'dichroic') return '<span class="px-1 py-0.2 rounded text-[8px] font-bold bg-fuchsia-900/80 text-fuchsia-200 border border-fuchsia-500/40">DIKROIKUS</span>';
+  return '<span class="px-1 py-0.2 rounded text-[8px] font-bold bg-cyan-900/80 text-cyan-200 border border-cyan-500/40">TEXTÚRA</span>';
+}
+
+function drawGoboEditorWheelCanvas() {
+  const c = document.getElementById('gobo-wheel-editor-canvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height, CX = W / 2, CY = H / 2;
+  ctx.clearRect(0, 0, W, H);
+
+  // Metal wheel disc
+  ctx.fillStyle = '#1b202b';
+  ctx.strokeStyle = '#3f4759'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(CX, CY, 86, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Center hub
+  ctx.fillStyle = '#0e1017'; ctx.beginPath(); ctx.arc(CX, CY, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#4b5563'; ctx.lineWidth = 1.5; ctx.stroke();
+
+  const activeDmxSlot = Math.floor(state.goboWheelPos) % 7;
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 - Math.PI / 2;
+    const gx = CX + Math.cos(a) * 57, gy = CY + Math.sin(a) * 57;
+    const g = getGoboForSlot(i);
+
+    ctx.save();
+    ctx.beginPath(); ctx.arc(gx, gy, 21, 0, Math.PI * 2);
+    ctx.fillStyle = '#000'; ctx.fill();
+    ctx.clip();
+    ctx.translate(gx, gy);
+    drawGoboPatternById(ctx, g.id, 19);
+    ctx.restore();
+
+    // Highlight ring
+    ctx.beginPath(); ctx.arc(gx, gy, 21, 0, Math.PI * 2);
+    if (i === selectedEditorSlot) { ctx.strokeStyle = '#ff7a18'; ctx.lineWidth = 3; }
+    else if (i === activeDmxSlot) { ctx.strokeStyle = '#00d2ff'; ctx.lineWidth = 2.5; }
+    else { ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.2; }
+    ctx.stroke();
+
+    // Slot number tag
+    ctx.fillStyle = i === selectedEditorSlot ? '#ff7a18' : '#e2e8f0';
+    ctx.font = 'bold 9px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(i === 0 ? '0' : `#${i}`, gx, gy + 29);
+  }
+}
+
+function renderGoboEditorModal() {
+  drawGoboEditorWheelCanvas();
+  document.getElementById('gobo-target-slot-lbl').textContent = `Gobo #${selectedEditorSlot}`;
+
+  // 1. Render 6 Editable Slots
+  const listEl = document.getElementById('gobo-slots-list');
+  listEl.innerHTML = '';
+  for (let slot = 1; slot <= 6; slot++) {
+    const idx = slot - 1;
+    const g = getGoboForSlot(slot);
+    const isSel = selectedEditorSlot === slot;
+    const row = document.createElement('div');
+    row.draggable = true;
+    row.className = `flex items-center gap-2 p-1.5 rounded-lg border cursor-pointer transition-colors ${isSel ? 'bg-[#ff7a18]/15 border-[#ff7a18]' : 'bg-[#11141c] hover:bg-[#1a1f2b] border-[#272d3b]'}`;
+    row.onclick = () => { selectedEditorSlot = slot; renderGoboEditorModal(); };
+
+    // Drag & Drop (reorder slots or accept from catalog)
+    row.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', `slot:${idx}`); });
+    row.addEventListener('dragover', e => { e.preventDefault(); row.classList.add('border-[#00d2ff]'); });
+    row.addEventListener('dragleave', () => { row.classList.remove('border-[#00d2ff]'); });
+    row.addEventListener('drop', e => {
+      e.preventDefault(); row.classList.remove('border-[#00d2ff]');
+      const payload = e.dataTransfer.getData('text/plain');
+      if (payload.startsWith('slot:')) {
+        const fromIdx = Number(payload.slice(5));
+        if (fromIdx !== idx && fromIdx >= 0 && fromIdx < 6) {
+          const tmp = installedGobos[fromIdx];
+          installedGobos[fromIdx] = installedGobos[idx];
+          installedGobos[idx] = tmp;
+          selectedEditorSlot = slot;
+          saveAndSyncInstalledGobos();
+        }
+      } else if (payload.startsWith('cat:')) {
+        const gId = payload.slice(4);
+        if (GOBO_BY_ID[gId]) {
+          installedGobos[idx] = gId;
+          selectedEditorSlot = slot;
+          saveAndSyncInstalledGobos();
+        }
+      }
+    });
+
+    const cv = document.createElement('canvas');
+    cv.width = 48; cv.height = 48;
+    cv.className = 'w-10 h-10 rounded-full border border-[#3a4254] bg-black shrink-0';
+    const cctx = cv.getContext('2d');
+    cctx.fillStyle = '#000'; cctx.fillRect(0, 0, 48, 48);
+    cctx.save(); cctx.translate(24, 24); drawGoboPatternById(cctx, g.id, 21); cctx.restore();
+
+    const info = document.createElement('div');
+    info.className = 'flex-1 min-w-0';
+    info.innerHTML = `
+      <div class="flex items-center gap-1.5">
+        <span class="font-mono-tech text-[10px] font-bold text-[#ff7a18]">#${slot}</span>
+        <span class="text-xs font-semibold text-gray-100 truncate">${g.name}</span>
+      </div>
+      <div class="flex items-center gap-1.5 mt-0.5">
+        <span class="font-mono-tech text-[9px] text-gray-400">DMX ${slot*32}–${slot*32+31}</span>
+        ${typeBadgeHTML(g.type)}
+      </div>
+    `;
+
+    const actions = document.createElement('div');
+    actions.className = 'flex items-center gap-1 shrink-0';
+    actions.innerHTML = `
+      <button title="Feljebb" class="px-1.5 py-1 rounded bg-[#1f2430] hover:bg-[#2d3446] text-[10px] text-gray-300" ${idx===0?'disabled style="opacity:0.3"':''}>↑</button>
+      <button title="Lejjebb" class="px-1.5 py-1 rounded bg-[#1f2430] hover:bg-[#2d3446] text-[10px] text-gray-300" ${idx===5?'disabled style="opacity:0.3"':''}>↓</button>
+      <button title="Azonnali vetítés" class="px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-800/80 border border-cyan-500/40 text-cyan-200 text-[10px] font-semibold">👁</button>
+    `;
+    const [btnUp, btnDn, btnProj] = actions.querySelectorAll('button');
+    btnUp.onclick = e => { e.stopPropagation(); if (idx > 0) { [installedGobos[idx-1], installedGobos[idx]] = [installedGobos[idx], installedGobos[idx-1]]; selectedEditorSlot = slot - 1; saveAndSyncInstalledGobos(); } };
+    btnDn.onclick = e => { e.stopPropagation(); if (idx < 5) { [installedGobos[idx+1], installedGobos[idx]] = [installedGobos[idx], installedGobos[idx+1]]; selectedEditorSlot = slot + 1; saveAndSyncInstalledGobos(); } };
+    btnProj.onclick = e => {
+      e.stopPropagation();
+      state.blackout = false;
+      setDMXByRole('gobo', getSlotDmxCenter(slot));
+      if (getDmxByRole('shutter') < 32) setDMXByRole('shutter', 48);
+      if (getDmxByRole('dimmer') < 40) setDMXByRole('dimmer', 255);
+      drawGoboEditorWheelCanvas();
+    };
+
+    row.append(cv, info, actions);
+    listEl.appendChild(row);
+  }
+
+  // 2. Render 32-Gobo Catalog Grid
+  const gridEl = document.getElementById('gobo-catalog-grid');
+  gridEl.innerHTML = '';
+  const q = goboSearchQuery.trim().toLowerCase();
+  GOBO_CATALOG.forEach(g => {
+    if (goboFilterCat !== 'all' && g.type !== goboFilterCat) return;
+    if (q && !g.name.toLowerCase().includes(q)) return;
+
+    const installedIdx = installedGobos.indexOf(g.id);
+    const card = document.createElement('div');
+    card.draggable = true;
+    card.className = `relative flex flex-col items-center p-2 rounded-lg border cursor-pointer transition-all ${installedIdx >= 0 ? 'bg-[#1c2130] border-[#00d2ff]/60' : 'bg-[#10131a] hover:bg-[#1a1f2c] border-[#272d3b] hover:border-[#ff7a18]/70'}`;
+    card.onclick = () => {
+      installedGobos[selectedEditorSlot - 1] = g.id;
+      saveAndSyncInstalledGobos();
+    };
+    card.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', `cat:${g.id}`); });
+
+    if (installedIdx >= 0) {
+      const tag = document.createElement('span');
+      tag.className = 'absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#00d2ff] text-black font-mono-tech font-bold text-[9px]';
+      tag.textContent = `#${installedIdx + 1}`;
+      card.appendChild(tag);
+    }
+
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    cv.className = 'w-14 h-14 rounded-full border border-[#3a4254] bg-black mb-1.5';
+    const cctx = cv.getContext('2d');
+    cctx.fillStyle = '#000'; cctx.fillRect(0, 0, 64, 64);
+    cctx.save(); cctx.translate(32, 32); drawGoboPatternById(cctx, g.id, 29); cctx.restore();
+
+    const nameEl = document.createElement('div');
+    nameEl.className = 'text-[10px] font-semibold text-gray-200 text-center leading-tight mb-1 line-clamp-2';
+    nameEl.textContent = g.name;
+
+    const badgeWrap = document.createElement('div');
+    badgeWrap.innerHTML = typeBadgeHTML(g.type);
+
+    card.append(cv, nameEl, badgeWrap);
+    gridEl.appendChild(card);
+  });
+}
+// ... existing code ...
+function bindEvents() {
+  const openGoboEditor = () => {
+    document.getElementById('gobo-editor-modal').classList.remove('hidden');
+    renderGoboEditorModal();
+  };
+  document.getElementById('btn-gobo-editor').onclick = openGoboEditor;
+  document.getElementById('btn-gobo-editor-pal').onclick = openGoboEditor;
+  document.getElementById('btn-close-gobo-editor').onclick = () => document.getElementById('gobo-editor-modal').classList.add('hidden');
+  document.getElementById('gobo-editor-modal').addEventListener('click', e => {
+    if (e.target.id === 'gobo-editor-modal') document.getElementById('gobo-editor-modal').classList.add('hidden');
+  });
+
+  // Click on 2D Gobo Wheel Canvas to select slot 1..6
+  document.getElementById('gobo-wheel-editor-canvas').addEventListener('click', e => {
+    const rect = e.target.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (e.target.width / rect.width);
+    const my = (e.clientY - rect.top) * (e.target.height / rect.height);
+    for (let i = 1; i <= 6; i++) {
+      const a = (i / 7) * Math.PI * 2 - Math.PI / 2;
+      const gx = e.target.width / 2 + Math.cos(a) * 57, gy = e.target.height / 2 + Math.sin(a) * 57;
+      if (Math.hypot(mx - gx, my - gy) <= 23) { selectedEditorSlot = i; renderGoboEditorModal(); break; }
+    }
+  });
+
+  // Catalog Filters & Search
+  document.querySelectorAll('#gobo-cat-filters [data-gcat]').forEach(b => b.onclick = () => {
+    goboFilterCat = b.dataset.gcat;
+    document.querySelectorAll('#gobo-cat-filters [data-gcat]').forEach(x => x.classList.toggle('active', x.dataset.gcat === goboFilterCat));
+    renderGoboEditorModal();
+  });
+  document.getElementById('gobo-search-input').addEventListener('input', e => {
+    goboSearchQuery = e.target.value;
+    renderGoboEditorModal();
+  });
+
+  // Quick Gobo Wheel Presets
+  document.querySelectorAll('[data-gpreset]').forEach(b => b.onclick = () => {
+    const p = b.dataset.gpreset;
+    if (p === 'random') {
+      const pool = GOBO_CATALOG.map(g => g.id).sort(() => Math.random() - 0.5);
+      installedGobos = pool.slice(0, 6);
+    } else if (GOBO_PRESETS[p]) {
+      installedGobos = [...GOBO_PRESETS[p]];
+    }
+    saveAndSyncInstalledGobos();
+  });
+
+  document.getElementById('btn-env-drawer').onclick = () => document.getElementById('env-drawer').classList.toggle('closed');
+// ... existing code ...

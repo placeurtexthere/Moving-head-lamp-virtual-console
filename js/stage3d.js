@@ -1,0 +1,1042 @@
+/* ============================================================================
+   THREE.JS r164 STAGE, SHARED MH-660 ASSET POOL, UNIFIED 1-SAMPLER GPU ATLAS
+   PROJECTOR (1..16 LAMPS) & VOLUMETRIC RAY-MARCHED BEAM CONES
+   ============================================================================ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MH_COLORS, MAX_FIXTURES } from './config.js';
+import { state, fixtures, ensureFixtureStates, getActiveFixture } from './state.js';
+import { getGoboForSlot, drawGoboPatternById } from './gobos.js';
+import { opticalAtlas, initGpuOptics, ensureAtlasForCount, getAtlasTile } from './optics.js';
+import { scheduleSave } from './persistence.js';
+
+export const DEFAULT_CAMERA_FOV = 48;
+export const DEFAULT_CAMERA_MODE = 'stage';
+export const FIXTURE_LENS_Z = 0.168;
+export const FIXTURE_BEAM_R0 = 0.044;
+export const FIXTURE_INTERNAL_OPTICS = {
+  focusMinZ: 0.064,
+  focusTravelZ: 0.036,
+  prismParkedX: 0.065,
+  shutterClosedX: 0.017,
+  shutterTravelX: 0.038
+};
+
+export const projectorUniforms = {
+  uOpticalAtlas: { value: null },
+  uProjCount:    { value: 1 },
+  uProjInvMat:   { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Matrix4()) },
+  uProjPos:      { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector3()) },
+  uProjParams:   { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector4(0, 0, 0, 1)) },
+  uProjCone:     { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector2(0.16, 45.0)) }
+};
+
+export const stage = {
+  scene: null, camera: null, renderer: null, controls: null,
+  cameraMode: 'stage',
+  ambientLight: null, keyLight: null,
+  roomGroup: null, trussGroup: null, djGroup: null, humanGroup: null, particleSystem: null,
+  fixturesGroup: null,
+  fixtureMeshes: [],
+  sharedHousingMat: null,
+  stageSurfaces: [],
+  roomVersion: 0,
+  // Primary fixture aliases (kept synced with fixtureMeshes[0])
+  fixtureRoot: null, yokeGroup: null, headGroup: null, opticsGroup: null, lensMesh: null,
+  beamMesh: null, beamMat: null, helperGroup: null
+};
+
+let brickTex, targetTex;
+let sharedFixtureAssets = null;
+const goboMiniTextures = [];
+
+const spectator = {
+  pos: new THREE.Vector3(0, 1.68, 3.8),
+  yaw: 0,
+  pitch: 0.08,
+  keys: new Set(),
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  bound: false
+};
+
+function createBrickTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#2d313c'; ctx.fillRect(0, 0, 256, 256);
+  for (let r = 0; r < 8; r++) {
+    const off = (r % 2) * 32;
+    for (let col = -1; col <= 4; col++) {
+      const s = 54 + Math.floor(Math.random() * 14);
+      ctx.fillStyle = `rgb(${s+14},${s+4},${s})`;
+      ctx.fillRect(col * 64 + off + 2, r * 32 + 2, 60, 28);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 2.5);
+  return t;
+}
+
+function createTargetTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#dde2ea'; ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = '#64748b'; ctx.lineWidth = 2;
+  for (let r = 48; r <= 240; r += 48) { ctx.beginPath(); ctx.arc(256, 256, r, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(0, 256); ctx.lineTo(512, 256); ctx.moveTo(256, 0); ctx.lineTo(256, 512); ctx.stroke();
+  ctx.fillStyle = '#334155'; ctx.font = 'bold 15px monospace'; ctx.fillText('MH-660 OPTIKAI KALIBRÁCIÓS CÉLTÁBLA', 96, 24);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function createParticleTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(235,245,255,0.92)');
+  g.addColorStop(0.38, 'rgba(175,215,255,0.42)');
+  g.addColorStop(0.75, 'rgba(130,175,230,0.12)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+/**
+ * Injects the Unified 1-Sampler GPU Optical Atlas Projector into any MeshStandardMaterial.
+ * Supports up to MAX_FIXTURES (16) simultaneous projected gobos with ONLY ONE texture unit
+ * and zero shader recompilation when changing rig fixture count!
+ */
+export function enhanceMaterialWithProjectors(mat) {
+  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v2';
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, projectorUniforms);
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vProjWorldPos;
+varying vec3 vProjWorldNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 _projWp = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  _projWp = instanceMatrix * _projWp;
+#endif
+_projWp = modelMatrix * _projWp;
+vProjWorldPos = _projWp.xyz;
+vProjWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+#define MAX_MH660_PROJ ${MAX_FIXTURES}
+uniform sampler2D uOpticalAtlas;
+uniform int uProjCount;
+uniform mat4 uProjInvMat[MAX_MH660_PROJ];
+uniform vec3 uProjPos[MAX_MH660_PROJ];
+uniform vec4 uProjParams[MAX_MH660_PROJ];
+uniform vec2 uProjCone[MAX_MH660_PROJ];
+varying vec3 vProjWorldPos;
+varying vec3 vProjWorldNormal;`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+{
+  vec3 _pN = normalize( vProjWorldNormal );
+  vec3 _projAccum = vec3( 0.0 );
+  for ( int i = 0; i < MAX_MH660_PROJ; i++ ) {
+    if ( i >= uProjCount ) break;
+    float _pInt = uProjParams[i].x;
+    if ( _pInt <= 0.001 ) continue;
+
+    vec4 _pLocal = uProjInvMat[i] * vec4( vProjWorldPos, 1.0 );
+    float _pz = _pLocal.z;
+    if ( _pz <= 0.05 || _pz > uProjCone[i].y ) continue;
+
+    float _rAtZ = ${FIXTURE_BEAM_R0.toFixed(3)} + _pz * uProjCone[i].x;
+    vec2 _localUv = ( _pLocal.xy / ( 2.0 * _rAtZ ) ) + 0.5;
+    if ( _localUv.x < 0.0 || _localUv.x > 1.0 || _localUv.y < 0.0 || _localUv.y > 1.0 ) continue;
+
+    vec3 _toL = uProjPos[i] - vProjWorldPos;
+    float _dist2 = dot( _toL, _toL );
+    float _dist = sqrt( max( _dist2, 1e-4 ) );
+    float _ndotl = max( 0.0, dot( _pN, _toL / _dist ) );
+    if ( _ndotl <= 0.001 ) continue;
+
+    _localUv.y = 1.0 - _localUv.y;
+    vec2 _atlasUv = ( uProjParams[i].yz + clamp( _localUv, 0.002, 0.998 ) ) * uProjParams[i].w;
+    vec3 _pCol = texture2D( uOpticalAtlas, _atlasUv ).rgb;
+    vec3 _pLin = _pCol * _pCol;
+    float _distAtten = 1.0 / ( 0.65 + 0.025 * _dist2 );
+    _projAccum += _pLin * _ndotl * _distAtten * _pInt;
+  }
+  reflectedLight.directDiffuse += _projAccum * RECIPROCAL_PI * diffuseColor.rgb;
+}`
+      );
+  };
+  return mat;
+}
+
+export function updateInternalGoboWheelTextures() {
+  for (let i = 0; i < 7; i++) {
+    const tex = goboMiniTextures[i];
+    if (!tex) continue;
+    const c = tex.image;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#14171f'; ctx.fillRect(0, 0, 128, 128);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.clip();
+    ctx.translate(64, 64);
+    drawGoboPatternById(ctx, getGoboForSlot(i).id, 54);
+    ctx.restore();
+    tex.needsUpdate = true;
+  }
+}
+
+function createSharedFixtureAssets() {
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x20242e, roughness: 0.45, metalness: 0.55, side: THREE.DoubleSide });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x343b4a, roughness: 0.35, metalness: 0.7, side: THREE.DoubleSide });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.6, metalness: 0.6, side: THREE.DoubleSide });
+  const dispGlowMat = new THREE.MeshBasicMaterial({ color: 0xff2222, side: THREE.DoubleSide });
+  const reflectorMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.15, side: THREE.DoubleSide });
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe5e7eb, metalness: 0.9, roughness: 0.2, side: THREE.DoubleSide });
+  const focusLensMat = new THREE.MeshStandardMaterial({ color: 0x00d2ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+  const prismMat = new THREE.MeshStandardMaterial({ color: 0x88eeff, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+
+  const colorWheelMats = MH_COLORS.map(c => new THREE.MeshBasicMaterial({ color: c.hex, side: THREE.DoubleSide }));
+  const goboWheelMats = goboMiniTextures.map(tex => new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+
+  const coneGeo = new THREE.CylinderGeometry(1.0, 0.15, 1.0, 28, 1, false);
+  coneGeo.rotateX(Math.PI / 2);
+  coneGeo.translate(0, 0, 0.5);
+
+  const helperLineGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, 0, FIXTURE_LENS_Z),
+    new THREE.Vector3(0, 0, 15)
+  ]);
+
+  stage.sharedHousingMat = housingMat;
+
+  return {
+    // 17 pooled BufferGeometries shared across all 1..16 fixture instances (true-scale meters)
+    geometries: {
+      base:      new THREE.BoxGeometry(0.326, 0.115, 0.340),
+      handle:    new THREE.TorusGeometry(0.026, 0.007, 8, 16, Math.PI),
+      dispGlow:  new THREE.PlaneGeometry(0.072, 0.022),
+      yokeBase:  new THREE.BoxGeometry(0.426, 0.044, 0.128),
+      yokeArm:   new THREE.BoxGeometry(0.056, 0.228, 0.112),
+      headShell: new THREE.CylinderGeometry(0.104, 0.118, 0.266, 22),
+      barrel:    new THREE.CylinderGeometry(0.066, 0.082, 0.044, 24),
+      lens:      new THREE.CylinderGeometry(0.052, 0.052, 0.008, 24),
+      reflector: new THREE.CylinderGeometry(0.048, 0.018, 0.048, 20, 1, true),
+      bulb:      new THREE.SphereGeometry(0.019, 12, 12),
+      wheelDisc: new THREE.CylinderGeometry(0.054, 0.054, 0.006, 28),
+      colorChip: new THREE.CylinderGeometry(0.0085, 0.0085, 0.009, 14),
+      goboDisc:  new THREE.CylinderGeometry(0.011, 0.011, 0.009, 16),
+      blade:     new THREE.BoxGeometry(0.048, 0.076, 0.005),
+      focusLens: new THREE.CylinderGeometry(0.042, 0.042, 0.011, 24),
+      prism:     new THREE.CylinderGeometry(0.036, 0.036, 0.015, 3),
+      beamCone:  coneGeo,
+      helperLine: helperLineGeo
+    },
+    materials: {
+      housingMat, trimMat, darkMetalMat, dispGlowMat,
+      reflectorMat, bulbMat, bladeMat, focusLensMat, prismMat,
+      colorWheelMats, goboWheelMats
+    }
+  };
+}
+
+function createVolumetricBeamMaterial(tile) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uOpticalMap:   { value: opticalAtlas.texture },
+      uAtlasTile:    { value: new THREE.Vector4(tile.col, tile.row, tile.invGrid, 0.0) },
+      uBeamLength:   { value: 16.0 },
+      uTanHalfAngle: { value: Math.tan(THREE.MathUtils.degToRad(9)) },
+      uR0:           { value: FIXTURE_BEAM_R0 },
+      uHaze:         { value: 0.6 },
+      uHitDist:      { value: 12.0 },
+      uRoomHalfW:    { value: 6.0 },
+      uRoomHalfD:    { value: 6.0 },
+      uRoomH:        { value: 5.5 },
+      uClipRoom:     { value: 1.0 },
+      uCamLocal:     { value: new THREE.Vector3() },
+      uCamInside:    { value: 0.0 },
+      uModelMat:     { value: new THREE.Matrix4() },
+      uSteps:        { value: state.sim.volumetricSteps },
+      uTime:         { value: 0.0 }
+    },
+    vertexShader: `
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uOpticalMap;
+      uniform vec4 uAtlasTile;
+      uniform float uBeamLength;
+      uniform float uTanHalfAngle;
+      uniform float uR0;
+      uniform float uHaze;
+      uniform float uHitDist;
+      uniform float uRoomHalfW;
+      uniform float uRoomHalfD;
+      uniform float uRoomH;
+      uniform float uClipRoom;
+      uniform vec3 uCamLocal;
+      uniform float uCamInside;
+      uniform mat4 uModelMat;
+      uniform int uSteps;
+      uniform float uTime;
+      varying vec3 vLocalPos;
+
+      float hazeWisp(vec3 wp) {
+        vec3 q = wp * 0.72 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.17);
+        float w1 = sin(q.x * 1.3 + cos(q.z * 1.1 + q.y * 0.8));
+        float w2 = sin(q.y * 1.7 - sin(q.x * 0.9 - q.z * 1.4));
+        return 0.78 + 0.22 * (0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4));
+      }
+
+      vec2 intersectCone(vec3 ro, vec3 rd) {
+        float k = uTanHalfAngle;
+        float r0 = uR0;
+        float A = rd.x*rd.x + rd.y*rd.y - k*k*rd.z*rd.z;
+        float B = 2.0*(ro.x*rd.x + ro.y*rd.y - k*(r0 + k*ro.z)*rd.z);
+        float C = ro.x*ro.x + ro.y*ro.y - (r0 + k*ro.z)*(r0 + k*ro.z);
+        float disc = B*B - 4.0*A*C;
+        float tNear = 0.0;
+        float tFar = 1e5;
+        if (abs(rd.z) > 1e-6) {
+          float tz0 = (0.0 - ro.z) / rd.z;
+          float tz1 = (uBeamLength - ro.z) / rd.z;
+          if (tz0 > tz1) { float tmp = tz0; tz0 = tz1; tz1 = tmp; }
+          tNear = max(tNear, tz0);
+          tFar = min(tFar, tz1);
+        }
+        if (disc > 0.0 && abs(A) > 1e-6) {
+          float sq = sqrt(disc);
+          float t1 = (-B - sq) / (2.0 * A);
+          float t2 = (-B + sq) / (2.0 * A);
+          if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+          if (A > 0.0) {
+            tNear = max(tNear, t1);
+            tFar = min(tFar, t2);
+          }
+        }
+        return vec2(max(0.0, tNear), tFar);
+      }
+
+      void main() {
+        if (uHaze <= 0.001) discard;
+        float rEnd = uR0 + uBeamLength * uTanHalfAngle;
+        vec3 fragPhys = vec3(vLocalPos.x * rEnd, vLocalPos.y * rEnd, vLocalPos.z * uBeamLength);
+        vec3 ro = uCamLocal;
+        vec3 toFrag = fragPhys - ro;
+        float fragDist = length(toFrag);
+        if (fragDist < 1e-4) discard;
+        vec3 rd = toFrag / fragDist;
+
+        vec2 hit = intersectCone(ro, rd);
+        float tStart = uCamInside > 0.5 ? 0.0 : max(fragDist, hit.x);
+        float tEnd = uCamInside > 0.5 ? fragDist : min(hit.y, tStart + uBeamLength);
+        if (tEnd <= tStart + 0.001) discard;
+
+        int steps = clamp(uSteps, 8, 36);
+        float dt = (tEnd - tStart) / float(steps);
+        vec3 accum = vec3(0.0);
+
+        float invREnd = 1.0 / rEnd;
+        float invBeamLen = 1.0 / uBeamLength;
+        vec3 p = ro + rd * (tStart + 0.5 * dt);
+        vec3 pStep = rd * dt;
+        vec3 wp = (uModelMat * vec4(p.x * invREnd, p.y * invREnd, p.z * invBeamLen, 1.0)).xyz;
+        vec3 wpStep = (uModelMat * vec4(pStep.x * invREnd, pStep.y * invREnd, pStep.z * invBeamLen, 0.0)).xyz;
+        float hitLim = uHitDist + 0.05;
+
+        for (int i = 0; i < 36; i++) {
+          if (i >= steps) break;
+          if (p.z >= 0.02 && p.z <= hitLim) {
+            float rAtZ = uR0 + p.z * uTanHalfAngle;
+            float r2 = dot(p.xy, p.xy);
+            if (r2 <= rAtZ * rAtZ) {
+              bool insideRoom = (uClipRoom <= 0.5) ||
+                (wp.y >= 0.0 && wp.y <= uRoomH && abs(wp.x) <= uRoomHalfW && abs(wp.z) <= uRoomHalfD);
+              if (insideRoom) {
+                float radial = sqrt(r2) / rAtZ;
+                vec2 localUv = (p.xy / (2.0 * rAtZ)) + 0.5;
+                localUv.y = 1.0 - localUv.y;
+                vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
+                vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
+                float edgeSoft = 1.0 - smoothstep(0.88, 1.0, radial);
+                float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
+                accum += sampleCol * atten * edgeSoft * hazeWisp(wp) * dt;
+              }
+            }
+          }
+          p += pStep;
+          wp += wpStep;
+        }
+
+        vec3 scattered = accum * uHaze * 1.15;
+        vec3 finalCol = scattered / (1.0 + scattered * 0.45);
+        float lum = max(finalCol.r, max(finalCol.g, finalCol.b));
+        if (lum < 0.002) discard;
+        gl_FragColor = vec4(finalCol, 1.0);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.FrontSide
+  });
+}
+
+function buildMH660Instance(idx) {
+  const G = sharedFixtureAssets.geometries;
+  const M = sharedFixtureAssets.materials;
+
+  const root = new THREE.Group();
+  const baseMesh = new THREE.Mesh(G.base, M.housingMat);
+  baseMesh.position.y = 0.0575;
+  root.add(baseMesh);
+
+  for (const side of [-1, 1]) {
+    const handle = new THREE.Mesh(G.handle, M.trimMat);
+    handle.rotation.z = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    handle.position.set(side * 0.153, 0.058, 0);
+    root.add(handle);
+  }
+  const dispGlow = new THREE.Mesh(G.dispGlow, M.dispGlowMat);
+  dispGlow.position.set(0, 0.062, 0.171);
+  root.add(dispGlow);
+
+  const yokeGroup = new THREE.Group();
+  yokeGroup.position.y = 0.115;
+  root.add(yokeGroup);
+  const yokeBase = new THREE.Mesh(G.yokeBase, M.housingMat);
+  yokeBase.position.y = 0.022;
+  yokeGroup.add(yokeBase);
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(G.yokeArm, M.housingMat);
+    arm.position.set(side * 0.185, 0.156, 0);
+    yokeGroup.add(arm);
+  }
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.214, 0);
+  yokeGroup.add(headGroup);
+
+  const opticsGroup = new THREE.Group();
+  opticsGroup.rotation.x = -Math.PI / 2;
+  headGroup.add(opticsGroup);
+
+  const headShell = new THREE.Mesh(G.headShell, M.housingMat);
+  headShell.rotation.x = Math.PI / 2;
+  headShell.position.z = -0.011;
+  opticsGroup.add(headShell);
+
+  const barrel = new THREE.Mesh(G.barrel, M.trimMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.z = 0.142;
+  opticsGroup.add(barrel);
+
+  // Per-fixture unique lens color material (disposed on rebuildFixtures)
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  const lensMesh = new THREE.Mesh(G.lens, lensMat);
+  lensMesh.rotation.x = Math.PI / 2;
+  lensMesh.position.z = 0.164;
+  opticsGroup.add(lensMesh);
+
+  // Shared Internal Double-Sided 3D Optics
+  const reflector = new THREE.Mesh(G.reflector, M.reflectorMat);
+  reflector.rotation.x = Math.PI / 2;
+  reflector.position.z = -0.118;
+  opticsGroup.add(reflector);
+
+  const internalBulb = new THREE.Mesh(G.bulb, M.bulbMat);
+  internalBulb.position.z = -0.110;
+  opticsGroup.add(internalBulb);
+
+  const internalColorWheel = new THREE.Group();
+  internalColorWheel.position.set(0.032, 0, -0.048);
+  const cwDisc = new THREE.Mesh(G.wheelDisc, M.darkMetalMat);
+  cwDisc.rotation.x = Math.PI / 2;
+  internalColorWheel.add(cwDisc);
+  MH_COLORS.forEach((c, cIdx) => {
+    const a = (cIdx / 12) * Math.PI * 2;
+    const f = new THREE.Mesh(G.colorChip, M.colorWheelMats[cIdx]);
+    f.rotation.x = Math.PI / 2;
+    f.position.set(Math.cos(a) * 0.039, Math.sin(a) * 0.039, 0);
+    internalColorWheel.add(f);
+  });
+  opticsGroup.add(internalColorWheel);
+
+  const internalGoboWheel = new THREE.Group();
+  internalGoboWheel.position.set(-0.032, 0, 0.006);
+  const gwDisc = new THREE.Mesh(G.wheelDisc, M.trimMat);
+  gwDisc.rotation.x = Math.PI / 2;
+  internalGoboWheel.add(gwDisc);
+  for (let gi = 0; gi < 7; gi++) {
+    const a = (gi / 7) * Math.PI * 2;
+    const gd = new THREE.Mesh(G.goboDisc, M.goboWheelMats[gi]);
+    gd.rotation.x = Math.PI / 2;
+    gd.position.set(Math.cos(a) * 0.036, Math.sin(a) * 0.036, 0);
+    internalGoboWheel.add(gd);
+  }
+  opticsGroup.add(internalGoboWheel);
+
+  const internalShutterL = new THREE.Mesh(G.blade, M.bladeMat);
+  internalShutterL.position.set(-(FIXTURE_INTERNAL_OPTICS.shutterClosedX + FIXTURE_INTERNAL_OPTICS.shutterTravelX), 0, 0.046);
+  const internalShutterR = new THREE.Mesh(G.blade, M.bladeMat);
+  internalShutterR.position.set( (FIXTURE_INTERNAL_OPTICS.shutterClosedX + FIXTURE_INTERNAL_OPTICS.shutterTravelX), 0, 0.046);
+  opticsGroup.add(internalShutterL, internalShutterR);
+
+  const internalFocusLens = new THREE.Mesh(G.focusLens, M.focusLensMat);
+  internalFocusLens.rotation.x = Math.PI / 2;
+  internalFocusLens.position.z = FIXTURE_INTERNAL_OPTICS.focusMinZ + FIXTURE_INTERNAL_OPTICS.focusTravelZ * 0.5;
+  opticsGroup.add(internalFocusLens);
+
+  const internalPrism = new THREE.Mesh(G.prism, M.prismMat);
+  internalPrism.rotation.x = Math.PI / 2;
+  internalPrism.position.set(FIXTURE_INTERNAL_OPTICS.prismParkedX, 0, 0.115);
+  opticsGroup.add(internalPrism);
+
+  // Per-fixture unique volumetric beam shader material (samples its tile in uOpticalAtlas)
+  const tile = getAtlasTile(idx);
+  const beamMat = createVolumetricBeamMaterial(tile);
+  const beamMesh = new THREE.Mesh(G.beamCone, beamMat);
+  beamMesh.position.set(0, 0, FIXTURE_LENS_Z);
+  beamMesh.frustumCulled = false;
+  opticsGroup.add(beamMesh);
+
+  // Optional axis/ray helper
+  const helperGroup = new THREE.Group();
+  const axes = new THREE.AxesHelper(0.45);
+  const lineMat = new THREE.LineBasicMaterial({ color: 0xff2222 });
+  const helperLine = new THREE.Line(G.helperLine, lineMat);
+  helperGroup.add(axes, helperLine);
+  helperGroup.visible = state.env.helpersOn;
+  opticsGroup.add(helperGroup);
+
+  return {
+    root, yokeGroup, headGroup, opticsGroup,
+    headShell, lensMesh, lensMat,
+    internalColorWheel, internalGoboWheel, internalPrism,
+    internalFocusLens, internalShutterL, internalShutterR, internalBulb,
+    beamMesh, beamMat, helperGroup,
+    helperMats: [lineMat, axes.material],
+    helperGeos: [axes.geometry]
+  };
+}
+
+export function rebuildFixtures() {
+  if (!stage.fixturesGroup || !sharedFixtureAssets) return;
+
+  // Dispose ONLY per-fixture unique materials/geometries (shared assets stay pooled!)
+  stage.fixtureMeshes.forEach(m => {
+    if (m.lensMat && typeof m.lensMat.dispose === 'function') m.lensMat.dispose();
+    if (m.beamMat && typeof m.beamMat.dispose === 'function') m.beamMat.dispose();
+    if (Array.isArray(m.helperMats)) {
+      m.helperMats.forEach(hm => { if (hm && typeof hm.dispose === 'function') hm.dispose(); });
+    }
+    if (Array.isArray(m.helperGeos)) {
+      m.helperGeos.forEach(hg => { if (hg && typeof hg.dispose === 'function') hg.dispose(); });
+    }
+    stage.fixturesGroup.remove(m.root);
+  });
+  stage.fixtureMeshes = [];
+
+  ensureFixtureStates(state.rig.count);
+  const atlasResized = ensureAtlasForCount(state.rig.count);
+  projectorUniforms.uOpticalAtlas.value = opticalAtlas.texture;
+  projectorUniforms.uProjCount.value = state.rig.count;
+
+  for (let i = 0; i < fixtures.length; i++) {
+    const fx = fixtures[i];
+    if (atlasResized) fx.lastOpticalKey = '';
+    fx.lastRayKey = '';
+    const mesh3d = buildMH660Instance(i);
+    fx.mesh3d = mesh3d;
+    stage.fixtureMeshes.push(mesh3d);
+    stage.fixturesGroup.add(mesh3d.root);
+  }
+
+  // Keep primary aliases synced with fixture #0
+  const m0 = stage.fixtureMeshes[0] || null;
+  stage.fixtureRoot = m0 ? m0.root : null;
+  stage.yokeGroup   = m0 ? m0.yokeGroup : null;
+  stage.headGroup   = m0 ? m0.headGroup : null;
+  stage.opticsGroup = m0 ? m0.opticsGroup : null;
+  stage.lensMesh    = m0 ? m0.lensMesh : null;
+  stage.beamMesh    = m0 ? m0.beamMesh : null;
+  stage.beamMat     = m0 ? m0.beamMat : null;
+  stage.helperGroup = m0 ? m0.helperGroup : null;
+
+  applyFixtureMount();
+}
+
+export function initThreeJS() {
+  const container = document.getElementById('stage-container');
+  const canvas = document.getElementById('three-canvas');
+
+  stage.scene = new THREE.Scene();
+  stage.scene.background = new THREE.Color('#06070b');
+  stage.scene.fog = new THREE.FogExp2('#06070b', 0.022);
+
+  stage.camera = new THREE.PerspectiveCamera(state.env.cameraFov || DEFAULT_CAMERA_FOV, container.clientWidth / container.clientHeight, 0.05, 90);
+  stage.camera.position.set(3.8, 3.2, 5.4);
+
+  stage.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  stage.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  stage.renderer.setSize(container.clientWidth, container.clientHeight);
+  stage.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  stage.renderer.toneMappingExposure = state.sim.exposure;
+
+  stage.controls = new OrbitControls(stage.camera, canvas);
+  stage.controls.enableDamping = true;
+  stage.controls.dampingFactor = 0.07;
+  stage.controls.target.set(0, 1.9, -2.5);
+  stage.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+  stage.controls.minDistance = 0.45;
+  stage.controls.maxDistance = 28;
+  stage.controls.update();
+
+  initSpectatorControls(canvas);
+
+  stage.ambientLight = new THREE.AmbientLight(0xb8c8e8, 0.24);
+  stage.scene.add(stage.ambientLight);
+  stage.keyLight = new THREE.DirectionalLight(0xffffff, 0.22);
+  stage.keyLight.position.set(5, 9, 7);
+  stage.scene.add(stage.keyLight);
+
+  brickTex = createBrickTexture();
+  targetTex = createTargetTexture();
+
+  for (let i = 0; i < 7; i++) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    goboMiniTextures.push(tex);
+  }
+  updateInternalGoboWheelTextures();
+
+  // Initialize GPU Optical Atlas & Shared MH-660 Asset Pool ONCE
+  initGpuOptics(stage.renderer);
+  sharedFixtureAssets = createSharedFixtureAssets();
+
+  stage.roomGroup = new THREE.Group(); stage.scene.add(stage.roomGroup);
+  stage.trussGroup = new THREE.Group(); stage.scene.add(stage.trussGroup);
+  stage.djGroup = new THREE.Group(); stage.scene.add(stage.djGroup);
+  stage.humanGroup = new THREE.Group(); stage.scene.add(stage.humanGroup);
+  stage.fixturesGroup = new THREE.Group(); stage.scene.add(stage.fixturesGroup);
+
+  buildHazeParticles();
+  rebuildFixtures();
+  rebuildRoomAndProps();
+
+  new ResizeObserver(() => {
+    const w = container.clientWidth, h = container.clientHeight;
+    if (w > 0 && h > 0) {
+      stage.camera.aspect = w / h;
+      stage.camera.updateProjectionMatrix();
+      stage.renderer.setSize(w, h);
+    }
+  }).observe(container);
+}
+
+function disposeGroupChildren(group) {
+  while (group.children.length) {
+    const obj = group.children[0];
+    group.remove(obj);
+    if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach(m => {
+        if (m && typeof m.dispose === 'function') m.dispose();
+      });
+    }
+  }
+}
+
+export function rebuildRoomAndProps() {
+  const e = state.env;
+  const W = e.width, D = e.depth, H = e.height;
+  [stage.roomGroup, stage.trussGroup, stage.djGroup, stage.humanGroup].forEach(disposeGroupChildren);
+  stage.stageSurfaces = [];
+  stage.roomVersion++;
+
+  const floorMat = enhanceMaterialWithProjectors(
+    new THREE.MeshStandardMaterial({ color: 0x2e323d, roughness: e.floorRough, metalness: 0.15 })
+  );
+  const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
+  floorMesh.rotation.x = -Math.PI / 2; floorMesh.name = 'stageSurface';
+  stage.roomGroup.add(floorMesh);
+
+  if (e.gridOn) {
+    const grid = new THREE.GridHelper(Math.max(W, D), Math.round(Math.max(W, D)), 0x3b82f6, 0x262d3d);
+    grid.position.y = 0.006; grid.material.transparent = true; grid.material.opacity = e.gridOpacity;
+    stage.roomGroup.add(grid);
+  }
+
+  let wMat;
+  if (e.wallMat === 'concrete') wMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4c, roughness: 0.88 });
+  else if (e.wallMat === 'screen') wMat = new THREE.MeshStandardMaterial({ color: 0xe2e6ee, roughness: 0.92 });
+  else if (e.wallMat === 'acoustic') wMat = new THREE.MeshStandardMaterial({ color: 0x242833, roughness: 0.95 });
+  else wMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.9 });
+  enhanceMaterialWithProjectors(wMat);
+
+  if (e.wallBack) {
+    const bw = new THREE.Mesh(new THREE.PlaneGeometry(W, H), wMat);
+    bw.position.set(0, H / 2, -D / 2); bw.name = 'stageSurface';
+    stage.roomGroup.add(bw);
+  }
+  if (e.wallSide) {
+    const lw = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wMat);
+    lw.rotation.y = Math.PI / 2; lw.position.set(-W / 2, H / 2, 0); lw.name = 'stageSurface';
+    const rw = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wMat);
+    rw.rotation.y = -Math.PI / 2; rw.position.set(W / 2, H / 2, 0); rw.name = 'stageSurface';
+    stage.roomGroup.add(lw, rw);
+  }
+  if (e.ceiling) {
+    const ceilMat = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ color: 0x2a2e38, roughness: 0.95 }));
+    const cm = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
+    cm.rotation.x = Math.PI / 2; cm.position.y = H; cm.name = 'stageSurface';
+    stage.roomGroup.add(cm);
+  }
+  if (e.propTarget && e.wallBack) {
+    const tSize = Math.min(3.6, H * 0.72);
+    const tMatTarget = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ map: targetTex, roughness: 0.9 }));
+    const tm = new THREE.Mesh(new THREE.PlaneGeometry(tSize, tSize), tMatTarget);
+    tm.position.set(0, Math.min(H / 2 + 0.3, 2.7), -D / 2 + 0.015); tm.name = 'stageSurface';
+    stage.roomGroup.add(tm);
+  }
+  if (e.propTruss) {
+    const tMat = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ color: 0x9aa4b8, metalness: 0.85, roughness: 0.25 }));
+    const rigSpan = state.rig.count > 1
+      ? Math.max(10, Math.min(W - 0.8, (state.rig.count - 1) * state.rig.spacing + 1.8))
+      : 10;
+    const tW = Math.min(W - 0.8, rigSpan), tH = Math.max(3.2, H - 0.5);
+    for (const sx of [-tW / 2, tW / 2]) {
+      for (const ox of [-0.11, 0.11]) for (const oz of [-0.11, 0.11]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, tH, 6), tMat);
+        post.position.set(sx + ox, tH / 2, oz); stage.trussGroup.add(post);
+      }
+    }
+    for (const oy of [-0.11, 0.11]) for (const oz of [-0.11, 0.11]) {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, tW + 0.3, 6), tMat);
+      beam.rotation.z = Math.PI / 2; beam.position.set(0, tH + oy, oz); stage.trussGroup.add(beam);
+    }
+  }
+  if (e.propDj) {
+    const stMat = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ color: 0x262b36, roughness: 0.78 }));
+    const spkMat = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ color: 0x1a1e26, roughness: 0.85 }));
+    const dj = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.05, 0.9), stMat);
+    dj.position.set(0, 0.525, -D / 2 + 1.3); stage.djGroup.add(dj);
+    for (const sx of [-2.4, 2.4]) {
+      const sub = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.1, 0.75), spkMat);
+      sub.position.set(sx, 0.55, -D / 2 + 1.2);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.65), stMat);
+      top.position.set(sx, 1.58, -D / 2 + 1.2);
+      stage.djGroup.add(sub, top);
+    }
+  }
+  if (e.propHuman) {
+    const hMat = enhanceMaterialWithProjectors(new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.75 }));
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.85, 12), hMat); body.position.y = 1.12;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 12), hMat); head.position.y = 1.67;
+    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.75, 8), hMat); legL.position.set(-0.09, 0.375, 0);
+    const legR = legL.clone(); legR.position.x = 0.09;
+    stage.humanGroup.add(body, head, legL, legR);
+    stage.humanGroup.position.set(2.5, 0, -D / 2 + 2.4);
+  }
+  stage.stageSurfaces = stage.roomGroup.children.filter(o => o.name === 'stageSurface');
+  stage.roomGroup.updateMatrixWorld(true);
+  clampSpectatorToRoom();
+  applyFixtureMount();
+}
+
+export function applyFixtureMount() {
+  const e = state.env;
+  const rig = state.rig;
+  const N = stage.fixtureMeshes.length;
+  if (N === 0) return;
+
+  const tH = Math.max(3.2, e.height - 0.5);
+  const maxSpan = Math.max(2.0, e.width - 1.6);
+
+  for (let i = 0; i < N; i++) {
+    const root = stage.fixtureMeshes[i].root;
+    let ox = 0, oy = 0, oz = 0;
+
+    if (N > 1) {
+      if (rig.layout === 'arc') {
+        const effSpan = Math.min(maxSpan, (N - 1) * rig.spacing);
+        const t = (i / (N - 1)) * 2 - 1; // -1..+1
+        ox = t * (effSpan / 2);
+        const arcDepth = Math.min(2.6, effSpan * 0.28);
+        oz = (1 - Math.cos(t * Math.PI * 0.5)) * arcDepth;
+      } else if (rig.layout === 'grid') {
+        const cols = Math.ceil(N / 2);
+        const row = i < cols ? 0 : 1;
+        const colIdx = row === 0 ? i : i - cols;
+        const rowCount = row === 0 ? cols : N - cols;
+        const effSp = rowCount > 1 ? Math.min(rig.spacing, maxSpan / (rowCount - 1)) : 0;
+        ox = (colIdx - (rowCount - 1) / 2) * effSp;
+        if (e.mountMode === 'wall') {
+          oy = (row === 0 ? -0.75 : 0.75);
+        } else {
+          oz = (row === 0 ? -0.85 : 0.85);
+        }
+      } else {
+        // 'line'
+        const effSp = Math.min(rig.spacing, maxSpan / (N - 1));
+        ox = (i - (N - 1) / 2) * effSp;
+      }
+    }
+
+    if (e.mountMode === 'floor') {
+      root.position.set(e.fixX + ox, e.fixY + oy, e.fixZ + oz);
+      root.rotation.set(0, 0, 0);
+    } else if (e.mountMode === 'truss') {
+      root.position.set(e.fixX + ox, tH - 0.135 + e.fixY * 0.25 + oy, e.fixZ + oz);
+      root.rotation.set(0, 0, Math.PI);
+    } else {
+      root.position.set(e.fixX + ox, Math.min(e.height - 1, 2.2 + e.fixY * 0.4) + oy, -e.depth / 2 + 0.005 + oz);
+      root.rotation.set(Math.PI / 2, 0, 0);
+    }
+    if (fixtures[i]) fixtures[i].lastRayKey = '';
+  }
+}
+
+function buildHazeParticles() {
+  const count = 900, pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    pos[i*3] = (Math.random()-0.5)*16; pos[i*3+1] = Math.random()*7.5; pos[i*3+2] = (Math.random()-0.5)*16;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  stage.particleSystem = new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.24, map: createParticleTexture(), transparent: true, opacity: 0.42,
+    blending: THREE.AdditiveBlending, depthWrite: false, color: 0xb8dcff
+  }));
+  stage.scene.add(stage.particleSystem);
+}
+
+export function applySimulationVisuals() {
+  if (stage.renderer) stage.renderer.toneMappingExposure = state.sim.exposure;
+  const steps = Math.round(state.sim.volumetricSteps);
+  stage.fixtureMeshes.forEach(m => {
+    if (m.beamMat && m.beamMat.uniforms.uSteps) m.beamMat.uniforms.uSteps.value = steps;
+  });
+}
+
+function clampSpectatorToRoom() {
+  const e = state.env;
+  spectator.pos.y = Math.max(0.8, Math.min(1.68, e.height - 0.4));
+  const halfW = e.wallSide ? Math.max(0.5, e.width / 2 - 0.45) : e.width;
+  const halfD = e.wallBack ? Math.max(0.5, e.depth / 2 - 0.45) : e.depth;
+  spectator.pos.x = Math.max(-halfW, Math.min(halfW, spectator.pos.x));
+  spectator.pos.z = Math.max(-halfD, Math.min(halfD, spectator.pos.z));
+}
+
+function applySpectatorTransform() {
+  if (!stage.camera) return;
+  stage.camera.position.copy(spectator.pos);
+  stage.camera.rotation.order = 'YXZ';
+  stage.camera.rotation.set(spectator.pitch, spectator.yaw, 0);
+}
+
+export function setCameraFov(deg) {
+  const clamped = Math.max(25, Math.min(110, Math.round(Number(deg) || 48)));
+  state.env.cameraFov = clamped;
+  if (stage.camera) {
+    stage.camera.fov = clamped;
+    stage.camera.updateProjectionMatrix();
+  }
+  const camFov = document.getElementById('cam-fov');
+  if (camFov) camFov.value = String(clamped);
+  const camFovVal = document.getElementById('cam-fov-val');
+  if (camFovVal) camFovVal.textContent = `${clamped}°`;
+  const envFov = document.getElementById('env-fov');
+  if (envFov) envFov.value = String(clamped);
+  const envFovVal = document.getElementById('env-fov-val');
+  if (envFovVal) envFovVal.textContent = `${clamped}°`;
+  return clamped;
+}
+
+export function updateSpectatorCamera(dt) {
+  if (stage.cameraMode !== 'spectator' || !stage.camera) return;
+  const keys = spectator.keys;
+  let moveF = 0, moveR = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
+
+  if (moveF !== 0 || moveR !== 0) {
+    const len = Math.hypot(moveF, moveR);
+    moveF /= len; moveR /= len;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 5.4 : 3.2;
+    const sinY = Math.sin(spectator.yaw);
+    const cosY = Math.cos(spectator.yaw);
+    spectator.pos.x += (-sinY * moveF + cosY * moveR) * speed * dt;
+    spectator.pos.z += (-cosY * moveF - sinY * moveR) * speed * dt;
+    clampSpectatorToRoom();
+  }
+  applySpectatorTransform();
+}
+
+function isTypingOrModalOpen(target) {
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return true;
+  const gModal = document.getElementById('gobo-editor-modal');
+  if (gModal && !gModal.classList.contains('hidden')) return true;
+  const sModal = document.getElementById('sim-config-modal');
+  if (sModal && !sModal.classList.contains('hidden')) return true;
+  return false;
+}
+
+function initSpectatorControls(canvas) {
+  if (spectator.bound) return;
+  spectator.bound = true;
+
+  canvas.addEventListener('mousedown', e => {
+    if (stage.cameraMode !== 'spectator' || e.button !== 0) return;
+    spectator.dragging = true;
+    spectator.lastX = e.clientX;
+    spectator.lastY = e.clientY;
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (stage.cameraMode !== 'spectator' || !spectator.dragging) return;
+    const dx = e.clientX - spectator.lastX;
+    const dy = e.clientY - spectator.lastY;
+    spectator.lastX = e.clientX;
+    spectator.lastY = e.clientY;
+    spectator.yaw -= dx * 0.0045;
+    spectator.pitch = Math.max(-1.31, Math.min(1.48, spectator.pitch - dy * 0.0045));
+    applySpectatorTransform();
+  });
+
+  window.addEventListener('mouseup', () => {
+    spectator.dragging = false;
+  });
+
+  canvas.addEventListener('wheel', e => {
+    if (stage.cameraMode !== 'spectator') return;
+    e.preventDefault();
+    const step = Math.sign(e.deltaY) * 2;
+    if (step !== 0) {
+      setCameraFov(state.env.cameraFov + step);
+      scheduleSave();
+    }
+  }, { passive: false });
+
+  window.addEventListener('keydown', e => {
+    if (stage.cameraMode !== 'spectator') return;
+    if (isTypingOrModalOpen(e.target)) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
+      spectator.keys.add(e.code);
+      if (e.code.startsWith('Arrow')) e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', e => {
+    spectator.keys.delete(e.code);
+  });
+
+  window.addEventListener('blur', () => {
+    spectator.keys.clear();
+    spectator.dragging = false;
+  });
+}
+
+export function setCameraPreset(mode) {
+  const validModes = ['stage', 'closeup', 'target', 'pov', 'spectator', 'top'];
+  const nextMode = validModes.includes(mode) ? mode : 'stage';
+  stage.cameraMode = nextMode;
+  state.env.cameraMode = nextMode;
+
+  document.querySelectorAll('[data-cam]').forEach(b => {
+    b.classList.toggle('cyan-active', b.dataset.cam === nextMode);
+  });
+  const specHud = document.getElementById('spectator-hud');
+  if (specHud) specHud.classList.toggle('hidden', nextMode !== 'spectator');
+
+  if (nextMode === 'spectator') {
+    stage.controls.enabled = false;
+    const eyeY = Math.max(0.8, Math.min(1.68, state.env.height - 0.4));
+    const standZ = Math.min(state.env.depth / 2 - 1.0, Math.max(2.6, state.env.fixZ + 3.2));
+    spectator.pos.set(0, eyeY, standZ);
+    clampSpectatorToRoom();
+
+    const lookX = state.env.fixX;
+    const lookY = Math.min(state.env.height * 0.48, 2.2);
+    const lookZ = -state.env.depth * 0.25;
+    const dx = lookX - spectator.pos.x;
+    const dy = lookY - spectator.pos.y;
+    const dz = lookZ - spectator.pos.z;
+    spectator.yaw = Math.atan2(-dx, -dz);
+    spectator.pitch = Math.max(-1.31, Math.min(1.48, Math.atan2(dy, Math.hypot(dx, dz))));
+    applySpectatorTransform();
+    return;
+  }
+
+  spectator.keys.clear();
+  spectator.dragging = false;
+  stage.controls.enabled = true;
+  stage.camera.rotation.order = 'XYZ';
+
+  const active = getActiveFixture();
+  const activeMesh = (active && active.mesh3d) ? active.mesh3d : stage.fixtureMeshes[0];
+
+  if (nextMode === 'stage') {
+    const dist = state.rig.count >= 6 ? 7.6 : 5.4;
+    stage.camera.position.set(state.rig.count >= 6 ? 5.0 : 3.8, state.rig.count >= 6 ? 4.0 : 3.2, dist);
+    stage.controls.target.set(0, 1.9, -2.5);
+  } else if (nextMode === 'closeup' && activeMesh) {
+    const p = new THREE.Vector3();
+    activeMesh.headGroup.getWorldPosition(p);
+    const yOff = state.env.mountMode === 'truss' ? -0.15 : 0.25;
+    stage.camera.position.set(p.x + 0.65, Math.max(0.2, p.y + yOff), p.z + 0.75);
+    stage.controls.target.set(p.x, p.y, p.z);
+  } else if (nextMode === 'target') {
+    stage.camera.position.set(0, 2.6, 0.8);
+    stage.controls.target.set(0, 2.6, -state.env.depth / 2);
+  } else if (nextMode === 'pov' && activeMesh) {
+    const p = new THREE.Vector3();
+    activeMesh.lensMesh.getWorldPosition(p);
+    const d = new THREE.Vector3(0, 0, 1).applyQuaternion(activeMesh.opticsGroup.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    stage.camera.position.copy(p).addScaledVector(d, -0.38).add(new THREE.Vector3(0, 0.18, 0));
+    stage.controls.target.copy(p).addScaledVector(d, 6);
+  } else if (nextMode === 'top') {
+    stage.camera.position.set(0, 12.5, 0.2);
+    stage.controls.target.set(0, 0, -1.5);
+  }
+  stage.controls.update();
+}
+
+export function resetCameraView() {
+  setCameraFov(DEFAULT_CAMERA_FOV);
+  state.env.helpersOn = false;
+  stage.fixtureMeshes.forEach(m => {
+    if (m.helperGroup) m.helperGroup.visible = false;
+  });
+  const tbHelp = document.getElementById('tb-helpers');
+  if (tbHelp) tbHelp.classList.remove('cyan-active');
+  setCameraPreset(DEFAULT_CAMERA_MODE);
+}

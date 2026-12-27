@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Futurelight MH-660 Spotlight — 3D Szimulátor, Optikai Lánc & DMX512 Konzol</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+    }
+  }
+  </script>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body class="flex flex-col h-screen overflow-hidden">
+
+  <!-- GLOBAL FIXED DMX HOVER TOOLTIP -->
+  <div id="dmx-tooltip"></div>
+
+  <!-- TOP HEADER BAR -->
+  <header class="flex items-center justify-between px-3 py-1.5 bg-[#101218] border-b border-[#262b36] shrink-0 text-xs z-40">
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-[#ff7a18] shadow-[0_0_8px_#ff7a18]"></span>
+        <span class="font-bold tracking-wider text-gray-100 text-sm">FUTURELIGHT <span class="text-[#ff7a18]">MH-660</span></span>
+        <span class="hidden xl:inline text-[10px] px-1.5 py-0.5 rounded bg-[#1c202a] text-[#00d2ff] font-mono-tech border border-[#2c3342]">SPOTLIGHT II • MSD 250W • r164 OPTIKA</span>
+      </div>
+      <div class="hidden md:flex items-center gap-2 text-[11px] font-mono-tech text-gray-400">
+        <span>PAN: <b id="hdr-pan" class="text-gray-200">0.0°</b></span>
+        <span>|</span>
+        <span>TILT: <b id="hdr-tilt" class="text-gray-200">+72.0°</b></span>
+        <span>|</span>
+        <span>IZZÓ: <b id="hdr-lamp" class="text-emerald-400">ÉG (100%)</b></span>
+        <span>|</span>
+        <span>HŐM: <b id="hdr-temp" class="text-amber-400">48°C</b></span>
+        <span>|</span>
+        <span>MÓD: <b id="hdr-mode" class="text-[#00d2ff]">16-BIT (16CH)</b></span>
+        <span>|</span>
+        <span>RIG: <b id="hdr-rig" class="text-purple-300">1× MH-660</b></span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5">
+      <button id="btn-sim-config" class="px-2.5 py-1 rounded bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-400/50 text-indigo-200 text-[11px] font-semibold flex items-center gap-1">
+        🎛️ Szimuláció
+      </button>
+      <button id="btn-gobo-editor" class="px-2.5 py-1 rounded bg-purple-950/60 hover:bg-purple-900/60 border border-purple-400/50 text-purple-200 text-[11px] font-semibold flex items-center gap-1">
+        ⚙️ Gobo Tárcsa
+      </button>
+      <button id="btn-env-drawer" class="px-2.5 py-1 rounded bg-[#ff7a18]/20 hover:bg-[#ff7a18]/30 border border-[#ff7a18]/60 text-[#ff9a3c] text-[11px] font-semibold flex items-center gap-1">
+        ⚙ Tér beállításai
+      </button>
+      <button id="btn-toggle-internal" class="px-2.5 py-1 rounded bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/50 text-cyan-300 text-[11px] font-semibold flex items-center gap-1">
+        🔬 Gép belseje
+      </button>
+      <button id="btn-toggle-eznd" class="px-2.5 py-1 rounded bg-[#1c2029] hover:bg-[#262c38] border border-[#343b4a] text-gray-200 text-[11px] font-medium flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-red-500"></span> EZND21
+      </button>
+      <button id="btn-power" class="px-2.5 py-1 rounded bg-emerald-900/50 hover:bg-emerald-800/60 border border-emerald-500/50 text-emerald-300 text-[11px] font-mono-tech font-semibold">
+        TÁP: BE
+      </button>
+    </div>
+  </header>
+
+  <!-- 3D STAGE VIEWPORT -->
+  <section id="stage-container" class="relative flex-1 min-h-[260px] bg-[#06070a] overflow-hidden">
+    <canvas id="three-canvas" class="w-full h-full block"></canvas>
+
+    <!-- QUICK 3D CAMERA BAR -->
+    <div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 hidden sm:flex items-center gap-1 bg-[#11131acc] backdrop-blur-md border border-[#2a2f3c] rounded-lg px-2 py-1 shadow-xl">
+      <button data-cam="stage" class="pill-btn">Színpad</button>
+      <button data-cam="closeup" class="pill-btn">Közelről</button>
+      <button data-cam="target" class="pill-btn">Vetítés</button>
+      <button data-cam="pov" class="pill-btn">Fej POV</button>
+      <button data-cam="spectator" class="pill-btn">👤 Néző POV</button>
+      <button data-cam="top" class="pill-btn">Felülnézet</button>
+      <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
+      <button id="tb-helpers" class="pill-btn">⌖ Segédvonal</button>
+      <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
+      <div class="flex items-center gap-1.5 text-[10px] text-gray-300">
+        <span class="font-mono-tech text-gray-400">FOV</span>
+        <input id="cam-fov" type="range" min="25" max="110" step="1" value="48" class="studio-slider cyan w-16" />
+        <span id="cam-fov-val" class="font-mono-tech text-[#00d2ff] w-7 text-right">48°</span>
+      </div>
+      <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
+      <button id="btn-cam-reset" title="Nézet, kamera pozíció, FOV és segédvonal alaphelyzetbe állítása" class="pill-btn text-amber-300 whitespace-nowrap">↺ Alaphelyzet</button>
+    </div>
+
+    <!-- SPECTATOR POV HINT PILL -->
+    <div id="spectator-hud" class="hidden absolute top-14 left-1/2 -translate-x-1/2 z-20 bg-[#101218d9] border border-[#00d2ff]/40 rounded-lg px-3 py-1 text-[10px] font-mono-tech text-cyan-200 shadow-lg pointer-events-none">
+      👤 Néző POV (1.68 m) — Egér húzás: körülnézés • WASD / Nyilak: séta • Görgő: FOV
+    </div>
+
+    <!-- LIVE 3D HUD TELEMETRY -->
+    <div class="absolute bottom-3 right-3 z-20 bg-[#101218cc] backdrop-blur-md border border-[#2a2f3c] rounded-lg px-3 py-1.5 text-[10px] font-mono-tech text-gray-300 flex items-center gap-3 shadow-lg pointer-events-none">
+      <span>TÁV: <b id="hud-dist" class="text-[#00d2ff]">-- m</b></span>
+      <span>Ø SUGÁR: <b id="hud-diam" class="text-[#ff7a18]">-- m</b></span>
+      <span>OPT.FÓKUSZ: <b id="hud-opt-focus" class="text-emerald-400">CH14=--</b></span>
+      <span>LENCSE: <b id="hud-lens" class="text-white">18°</b></span>
+      <span>FPS: <b id="hud-fps" class="text-emerald-400">60</b></span>
+    </div>
+
+    <!-- HOT RESTRIKE (HEAt) TOAST -->
+    <div id="lamp-status-box" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-30 bg-[#1e1510ee] border border-[#ff7a18]/70 rounded-lg px-3 py-1.5 text-xs text-amber-200 shadow-xl flex items-center gap-3">
+      <span id="lamp-status-text">HEAt — MSD 250 visszahűlés: 300s</span>
+      <button id="btn-quick-cool" class="px-2 py-0.5 rounded bg-[#ff7a18] text-black font-bold text-[10px]">Azonnali hűtés (Teszt)</button>
+    </div>
+
+    <!-- COLLAPSIBLE "TÉR BEÁLLÍTÁSAI" DRAWER -->
+    <aside id="env-drawer" class="closed absolute top-3 left-3 bottom-3 w-[305px] max-w-[88vw] bg-[#11131bf2] backdrop-blur-md border border-[#2d3342] rounded-xl shadow-2xl z-30 flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between px-3 py-2 bg-[#171a23] border-b border-[#2a2f3c] shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-[#ff7a18]">⚙</span>
+          <span class="text-xs font-bold tracking-wide text-gray-100">TÉR BEÁLLÍTÁSAI</span>
+        </div>
+        <button id="btn-close-env" class="text-gray-400 hover:text-white text-sm px-1.5 py-0.5 rounded hover:bg-[#262b38]">✕</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 space-y-4 text-[11px]">
+        <div>
+          <div class="sec-title">1. Helyszín sablonok</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button data-preset="club" id="pre-club" class="pill-btn active">🎵 Sötét Klub</button>
+            <button data-preset="concert" id="pre-concert" class="pill-btn">🎸 Koncertszínpad</button>
+            <button data-preset="lab" id="pre-lab" class="pill-btn">🔬 Tesztlabor</button>
+            <button data-preset="studio" id="pre-studio" class="pill-btn">⬛ Fekete Doboz</button>
+            <button data-preset="open" id="pre-open" class="pill-btn col-span-2">🌌 Végtelen Tér (Szabadtér)</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title">2. Tér geometria & felületek</div>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Szélesség:</span>
+              <input id="env-w" type="range" min="6" max="24" step="0.5" value="12" class="studio-slider flex-1" />
+              <span id="env-w-val" class="font-mono-tech text-[#00d2ff] w-10 text-right">12.0m</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Mélység:</span>
+              <input id="env-d" type="range" min="6" max="24" step="0.5" value="12" class="studio-slider flex-1" />
+              <span id="env-d-val" class="font-mono-tech text-[#00d2ff] w-10 text-right">12.0m</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Belmagasság:</span>
+              <input id="env-h" type="range" min="3.5" max="12" step="0.5" value="5.5" class="studio-slider flex-1" />
+              <span id="env-h-val" class="font-mono-tech text-[#00d2ff] w-10 text-right">5.5m</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Kamera FOV:</span>
+              <input id="env-fov" type="range" min="25" max="110" step="1" value="48" class="studio-slider cyan flex-1" />
+              <span id="env-fov-val" class="font-mono-tech text-[#00d2ff] w-10 text-right">48°</span>
+            </div>
+            <div class="flex items-center justify-end">
+              <button id="btn-env-view-reset" class="pill-btn text-amber-300">↺ Nézet alaphelyzetbe</button>
+            </div>
+            <div class="grid grid-cols-3 gap-1 pt-1">
+              <label class="flex items-center gap-1 bg-[#191d26] px-1.5 py-1 rounded border border-[#2a2f3c] cursor-pointer"><input id="env-wall-back" type="checkbox" checked class="accent-[#ff7a18]"><span>Hátsó</span></label>
+              <label class="flex items-center gap-1 bg-[#191d26] px-1.5 py-1 rounded border border-[#2a2f3c] cursor-pointer"><input id="env-wall-side" type="checkbox" checked class="accent-[#ff7a18]"><span>Oldal</span></label>
+              <label class="flex items-center gap-1 bg-[#191d26] px-1.5 py-1 rounded border border-[#2a2f3c] cursor-pointer"><input id="env-ceiling" type="checkbox" checked class="accent-[#ff7a18]"><span>Plafon</span></label>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400">Falfelület:</span>
+              <select id="env-wall-mat" class="bg-[#0d0f14] border border-[#323846] rounded px-2 py-1 text-gray-200 text-[11px] outline-none">
+                <option value="concrete" selected>Matt színpadi beton</option>
+                <option value="brick">Procedurális téglafal</option>
+                <option value="screen">Fehér vetítővászon</option>
+                <option value="acoustic">Sötét akusztikai fal</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Padló érdesség:</span>
+              <input id="env-floor-rough" type="range" min="0.1" max="1" step="0.02" value="0.72" class="studio-slider cyan flex-1" />
+              <span id="env-floor-rough-val" class="font-mono-tech text-gray-300 w-10 text-right">72%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-1.5 cursor-pointer text-gray-300"><input id="env-grid" type="checkbox" checked class="accent-[#00d2ff]"><span>Padló rács</span></label>
+              <input id="env-grid-op" type="range" min="0.05" max="1" step="0.05" value="0.25" class="studio-slider cyan w-24" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title">3. Színpadi referencia tárgyak</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <label class="flex items-center gap-1.5 bg-[#191d26] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input id="prop-truss" type="checkbox" checked class="accent-[#ff7a18]"><span>3D Alu Truss</span></label>
+            <label class="flex items-center gap-1.5 bg-[#191d26] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input id="prop-dj" type="checkbox" checked class="accent-[#ff7a18]"><span>DJ Pult & Hangfal</span></label>
+            <label class="flex items-center gap-1.5 bg-[#191d26] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input id="prop-human" type="checkbox" checked class="accent-[#ff7a18]"><span>1.80m Sziluett</span></label>
+            <label class="flex items-center gap-1.5 bg-[#191d26] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input id="prop-target" type="checkbox" checked class="accent-[#ff7a18]"><span>Optikai Céltábla</span></label>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title">4. Atmoszféra, Köd & Fénynyaláb</div>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Teremfény:</span>
+              <input id="env-ambient" type="range" min="0" max="100" value="14" class="studio-slider flex-1" />
+              <span id="env-ambient-val" class="font-mono-tech text-gray-300 w-9 text-right">14%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400">Fény tónus:</span>
+              <input id="env-amb-col" type="color" value="#b8c8e8" class="w-12 h-5 bg-transparent border-0 cursor-pointer" />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Köd (Haze):</span>
+              <input id="env-haze" type="range" min="0" max="100" value="60" class="studio-slider cyan flex-1" />
+              <span id="env-haze-val" class="font-mono-tech text-[#00d2ff] w-9 text-right">60%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-1.5 cursor-pointer text-gray-300"><input id="env-particles" type="checkbox" checked class="accent-[#00d2ff]"><span>3D Porszemcsék</span></label>
+              <input id="env-part-int" type="range" min="10" max="100" value="55" class="studio-slider cyan w-24" />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Nyaláb (Gain):</span>
+              <input id="env-beam-gain" type="range" min="10" max="200" value="110" class="studio-slider flex-1" />
+              <span id="env-beam-gain-val" class="font-mono-tech text-gray-300 w-9 text-right">110%</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-24">Vetítés (Gain):</span>
+              <input id="env-proj-gain" type="range" min="30" max="250" value="140" class="studio-slider flex-1" />
+              <span id="env-proj-gain-val" class="font-mono-tech text-gray-300 w-9 text-right">140%</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title">5. Rögzítés, Objektív & Röntgen (X-Ray)</div>
+          <div class="space-y-2">
+            <div class="grid grid-cols-3 gap-1">
+              <button data-mnt="floor" id="mnt-floor" class="pill-btn active">Padló</button>
+              <button data-mnt="truss" id="mnt-truss" class="pill-btn">Truss</button>
+              <button data-mnt="wall" id="mnt-wall" class="pill-btn">Hátsó fal</button>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-14">Pos X:</span>
+              <input id="fix-x" type="range" min="-5" max="5" step="0.2" value="0" class="studio-slider flex-1" />
+              <span id="fix-x-val" class="font-mono-tech text-gray-300 w-10 text-right">0.0m</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-14">Pos Y:</span>
+              <input id="fix-y" type="range" min="0" max="6" step="0.2" value="0" class="studio-slider flex-1" />
+              <span id="fix-y-val" class="font-mono-tech text-gray-300 w-10 text-right">0.0m</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-14">Pos Z:</span>
+              <input id="fix-z" type="range" min="-5" max="5" step="0.2" value="0.6" class="studio-slider flex-1" />
+              <span id="fix-z-val" class="font-mono-tech text-gray-300 w-10 text-right">0.6m</span>
+            </div>
+            <div class="flex items-center justify-between gap-1 pt-0.5">
+              <button id="btn-center-fix" class="pill-btn flex-1">Középre</button>
+              <button data-lens="12" id="btn-lens-12" class="pill-btn">12° Lencse</button>
+              <button data-lens="18" id="btn-lens-18" class="pill-btn active">18° Lencse</button>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <span class="text-gray-400 w-24">Röntgen (X-Ray):</span>
+              <input id="env-xray" type="range" min="0" max="85" value="0" class="studio-slider flex-1" />
+              <span id="env-xray-val" class="font-mono-tech text-[#ff7a18] w-9 text-right">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title">6. Többlámpás Rig (Opcionális: 1–16 db)</div>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-20">Lámpaszám:</span>
+              <input id="rig-count" type="range" min="1" max="16" step="1" value="1" class="studio-slider cyan flex-1" />
+              <span id="rig-count-val" class="font-mono-tech text-[#00d2ff] w-10 text-right">1 db</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1">
+              <button data-rigcount="1" class="pill-btn active">1</button>
+              <button data-rigcount="2" class="pill-btn">2</button>
+              <button data-rigcount="4" class="pill-btn">4</button>
+              <button data-rigcount="6" class="pill-btn">6</button>
+              <button data-rigcount="8" class="pill-btn">8</button>
+              <button data-rigcount="12" class="pill-btn">12</button>
+              <button data-rigcount="16" class="pill-btn">16</button>
+            </div>
+            <div class="grid grid-cols-3 gap-1">
+              <button data-riglayout="line" class="pill-btn active">Sor</button>
+              <button data-riglayout="arc" class="pill-btn">Ív</button>
+              <button data-riglayout="grid" class="pill-btn">2 Sor</button>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-gray-400 w-20">Távolság:</span>
+              <input id="rig-spacing" type="range" min="0.5" max="3.5" step="0.1" value="1.6" class="studio-slider flex-1" />
+              <span id="rig-spacing-val" class="font-mono-tech text-gray-300 w-10 text-right">1.6m</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1">
+              <button data-rigmode="all" class="pill-btn active">Együtt</button>
+              <button data-rigmode="fan" class="pill-btn">Legyező</button>
+              <button data-rigmode="wave" class="pill-btn">Hullám</button>
+              <button data-rigmode="individual" class="pill-btn">Egyedi</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- FLOATING WINDOW 2: "GÉP BELSEJE (LIVE)" -->
+    <div id="internal-window" class="float-win" style="top: 12px; left: 12px; width: 430px; max-width: 94vw;">
+      <div id="internal-header" class="float-hdr flex items-center justify-between px-3 py-1.5">
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] font-mono-tech font-bold text-[#00d2ff]">LIVE OPTIKA</span>
+          <span class="text-[10px] text-gray-400">Gép belseje (MH-660)</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button data-inttab="opt" id="int-tab-opt" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#ff7a18] text-black">Optikai lánc</button>
+          <button data-inttab="mot" id="int-tab-mot" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#252a36] text-gray-300">Motorok & PCB</button>
+          <button data-inttab="flt" id="int-tab-flt" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#252a36] text-gray-300">Hiba teszt</button>
+          <button id="btn-min-internal" class="text-gray-400 hover:text-white text-xs px-1.5">_</button>
+        </div>
+      </div>
+
+      <div id="internal-body" class="p-2">
+        <!-- Tab 1: Optikai lánc + 1:1 Fénykimenet előnézet -->
+        <div id="int-view-opt" class="flex gap-2 items-stretch">
+          <canvas id="internal-canvas" width="272" height="176" class="flex-1 h-[176px] rounded bg-[#090b0f] border border-[#252a36] block"></canvas>
+          <div class="w-[132px] shrink-0 flex flex-col items-center justify-between bg-[#090b0f] border border-[#252a36] rounded p-1.5">
+            <div class="text-[9px] font-mono-tech font-bold text-[#ff7a18] text-center leading-tight">FÉNYKIMENET<br><span class="text-gray-400 font-normal">(Objektív 1:1)</span></div>
+            <canvas id="output-preview-canvas" width="116" height="116" class="w-[116px] h-[116px] rounded-full border border-[#343b4a] bg-black block"></canvas>
+            <div id="preview-gobo-lbl" class="text-[9px] font-mono-tech text-[#00d2ff] truncate max-w-[116px]">G3: Csillag</div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Motorok & PCB -->
+        <div id="int-view-mot" class="hidden grid grid-cols-2 gap-2 text-[10px] font-mono-tech">
+          <div class="bg-[#0e1016] border border-[#252a36] rounded p-2 space-y-1">
+            <div class="font-bold text-[#ff7a18] border-b border-[#252a36] pb-0.5">EZ 664 (PCB1) & Izzó</div>
+            <div class="flex justify-between"><span class="text-gray-400">MCU:</span><span>PIC17C43 @16MHz</span></div>
+            <div class="flex justify-between"><span class="text-gray-400">PBM3962/PBL3772:</span><span id="diag-m12" class="text-[#00d2ff]">0° / +72°</span></div>
+            <div class="flex justify-between"><span class="text-gray-400">RE1 Izzó Relé:</span><span id="diag-re1" class="text-emerald-400">ZÁRVA</span></div>
+            <div class="flex justify-between"><span class="text-gray-400">15kΩ NTC (PCB13):</span><span id="diag-ntc" class="text-amber-400">48.0°C</span></div>
+            <div class="flex justify-between"><span class="text-gray-400">Ballast/Ignitor:</span><span id="diag-ballast" class="text-emerald-400">MSD 250 OK</span></div>
+          </div>
+          <div class="bg-[#0e1016] border border-[#252a36] rounded p-2 space-y-1">
+            <div class="font-bold text-[#00d2ff] border-b border-[#252a36] pb-0.5">EZ 670 & HAL506 Szenzorok</div>
+            <div class="flex justify-between items-center"><span>PCB7 Pan Home:</span><span id="hall-pan" class="led-dot"></span></div>
+            <div class="flex justify-between items-center"><span>PCB9 Tilt Home:</span><span id="hall-tilt" class="led-dot"></span></div>
+            <div class="flex justify-between items-center"><span>PCB10 Szín (M3):</span><span id="hall-color" class="led-dot"></span></div>
+            <div class="flex justify-between items-center"><span>PCB11 Gobo (M7/8):</span><span id="hall-gobo" class="led-dot"></span></div>
+            <div class="flex justify-between items-center"><span>PCB12 Prizma (M9/10):</span><span id="hall-prism" class="led-dot"></span></div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Hiba teszt -->
+        <div id="int-view-flt" class="hidden space-y-2 text-[10px]">
+          <div class="text-gray-400">Gyári hibakódok befecskendezése (EZND21 kijelzőn is megjelenik):</div>
+          <div class="grid grid-cols-4 gap-1.5 font-mono-tech">
+            <button data-fault="HEAt" class="py-1.5 rounded bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300 font-bold">HEAt</button>
+            <button data-fault="LAEr" class="py-1.5 rounded bg-orange-950/70 hover:bg-orange-900/80 border border-orange-500/40 text-orange-300 font-bold">LAEr</button>
+            <button data-fault="SnEr" class="py-1.5 rounded bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/40 text-amber-300 font-bold">SnEr</button>
+            <button data-fault="CoEr" class="py-1.5 rounded bg-yellow-950/70 hover:bg-yellow-900/80 border border-yellow-500/40 text-yellow-300 font-bold">CoEr</button>
+            <button data-fault="GoEr" class="py-1.5 rounded bg-yellow-950/70 hover:bg-yellow-900/80 border border-yellow-500/40 text-yellow-300 font-bold">GoEr</button>
+            <button data-fault="PrEr" class="py-1.5 rounded bg-yellow-950/70 hover:bg-yellow-900/80 border border-yellow-500/40 text-yellow-300 font-bold">PrEr</button>
+            <button data-fault="PAnE" class="py-1.5 rounded bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300 font-bold">PAnE</button>
+            <button data-fault="TilE" class="py-1.5 rounded bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300 font-bold">TilE</button>
+          </div>
+          <button id="btn-clear-faults" class="w-full py-1.5 rounded bg-emerald-900/40 hover:bg-emerald-800/50 border border-emerald-500/40 text-emerald-300 font-semibold">✓ Hibák törlése & Motor Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FLOATING WINDOW 1: EZND21 (PCB4) DISPLAY -->
+    <div id="eznd21-window" class="float-win" style="top: 12px; right: 12px; width: 278px;">
+      <div id="eznd21-header" class="float-hdr flex items-center justify-between px-3 py-1.5">
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] font-mono-tech font-bold text-[#ff7a18]">EZND21</span>
+          <span class="text-[10px] text-gray-400">Kijelző (PCB4)</span>
+        </div>
+        <button id="btn-min-eznd" class="text-gray-400 hover:text-white text-xs px-1">_</button>
+      </div>
+
+      <div id="eznd21-body" class="p-2.5">
+        <div class="flex items-center justify-between mb-2 px-1">
+          <div class="flex items-center gap-1"><span id="led-dmx" class="led-dot led-cyan-on"></span><span class="text-[9px] font-mono-tech text-gray-400">DMX</span></div>
+          <div class="flex items-center gap-1"><span id="led-lmp" class="led-dot led-orange-on"></span><span class="text-[9px] font-mono-tech text-gray-400">LAMP</span></div>
+          <div class="flex items-center gap-1"><span id="led-err" class="led-dot"></span><span class="text-[9px] font-mono-tech text-gray-400">ERR</span></div>
+        </div>
+
+        <div class="bg-[#080303] border-2 border-[#252933] rounded-md p-2 mb-2 shadow-[inset_0_2px_10px_rgba(0,0,0,0.95)] flex justify-center">
+          <div id="seven-seg-wrapper" class="transition-transform duration-300">
+            <svg id="seven-seg-svg" width="212" height="56" viewBox="0 0 212 58"></svg>
+          </div>
+        </div>
+
+        <div id="eznd-helper" class="text-[10px] font-mono-tech text-center text-[#00d2ff] bg-[#0e1015] border border-[#222732] rounded py-1 px-2 mb-2 truncate">
+          DMX Cím: 001 (16CH Aktív)
+        </div>
+
+        <div class="grid grid-cols-4 gap-1.5">
+          <button data-eznd="MODE" class="hw-btn rounded py-1.5 text-[10px] font-mono-tech font-bold text-gray-200 hover:text-[#ff7a18]">MODE</button>
+          <button data-eznd="UP" class="hw-btn rounded py-1.5 text-[10px] font-mono-tech font-bold text-gray-200 hover:text-[#00d2ff]">▲ UP</button>
+          <button data-eznd="DOWN" class="hw-btn rounded py-1.5 text-[10px] font-mono-tech font-bold text-gray-200 hover:text-[#00d2ff]">▼ DN</button>
+          <button data-eznd="ENTER" class="hw-btn rounded py-1.5 text-[10px] font-mono-tech font-bold text-[#ff7a18] hover:text-white">ENTER</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BOTTOM DMX512 CONSOLE PANEL -->
+  <section class="h-[296px] sm:h-[312px] bg-[#13151c] border-t border-[#2a2f3c] flex flex-col shrink-0 z-20">
+    <div class="flex flex-wrap items-center justify-between px-2 bg-[#0f1117] border-b border-[#262b36] shrink-0">
+      <div class="flex items-center">
+        <button data-tab="faders" id="tab-faders" class="tab-btn active px-3 py-1.5 text-xs font-semibold text-gray-300 hover:text-white">DMX Pult (<span id="tab-ch-count">16</span> ch)</button>
+        <button data-tab="palettes" id="tab-palettes" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Gyors Paletták & 2D Pad</button>
+        <button data-tab="cues" id="tab-cues" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Show / Chase</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 py-1 flex-wrap">
+        <div class="flex items-center gap-1 bg-[#181b24] border border-[#2d3340] rounded px-2 py-0.5 text-[11px]">
+          <span class="text-gray-400">DMX Cím:</span>
+          <input id="console-patch" type="number" min="1" max="496" value="1" class="w-11 bg-[#0c0d10] text-[#00d2ff] font-mono-tech text-center rounded border border-[#323846] outline-none" />
+          <button id="btn-sync-dmx" class="text-[10px] px-1.5 py-0.5 rounded bg-[#252b38] hover:bg-[#323a4c] text-gray-200">Szinkron</button>
+        </div>
+        <button id="btn-autofocus" class="px-2 py-1 rounded text-[11px] font-semibold bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/40 text-emerald-300">⌖ Auto Fókusz</button>
+        <button id="btn-lamp-toggle" class="px-2 py-1 rounded text-[11px] font-semibold bg-amber-950/60 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300">Izzó BE/KI</button>
+        <button id="btn-reset" class="px-2 py-1 rounded text-[11px] font-semibold bg-[#222733] hover:bg-[#2f3647] border border-[#3a4254] text-gray-200">RESET</button>
+        <button id="btn-locate" class="px-2.5 py-1 rounded text-[11px] font-semibold bg-[#ff7a18] hover:bg-[#ff9129] text-black">LOCATE</button>
+        <button id="btn-blackout" class="px-2.5 py-1 rounded text-[11px] font-mono-tech font-bold bg-[#262a34] hover:bg-red-900/70 border border-red-500/40 text-red-400">BLACKOUT</button>
+      </div>
+    </div>
+
+    <!-- MULTI-FIXTURE SELECTOR BAR (hidden when rig count === 1) -->
+    <div id="fixture-selector-bar" class="hidden flex items-center gap-1.5 px-2 py-1 bg-[#0b0d12] border-b border-[#232836] overflow-x-auto shrink-0 text-[10px]"></div>
+
+    <!-- TAB 1: DMX FADERS -->
+    <div id="panel-faders" class="flex-1 overflow-x-auto overflow-y-hidden p-2 flex items-stretch gap-1.5">
+      <div data-fader-strip class="flex flex-col items-center justify-between bg-[#1b1518] border border-red-900/50 rounded-md p-1.5 w-[58px] shrink-0">
+        <div class="text-[10px] font-mono-tech font-bold text-red-400">G.M.</div>
+        <div id="gm-val" class="text-[11px] font-mono-tech font-bold text-white">100%</div>
+        <div class="fader-track-wrap">
+          <input id="gm-slider" type="range" min="0" max="255" value="255" class="dmx-fader gm-fader" />
+        </div>
+        <div class="text-[9px] text-center text-red-300 font-semibold leading-tight">GRAND<br>MASTER</div>
+      </div>
+      <div id="faders-container" class="flex items-stretch gap-1.5 flex-1"></div>
+    </div>
+
+    <!-- TAB 2: GYORS PALETTÁK & 2D PAD -->
+    <div id="panel-palettes" class="hidden flex-1 overflow-y-auto p-2.5 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      <!-- 2D Pan/Tilt Pad -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2 flex flex-col">
+        <div class="flex justify-between items-center mb-1.5 text-xs">
+          <span class="font-semibold text-gray-200">2D Pan (530°) / Tilt (280°) Pad</span>
+          <span id="xy-readout" class="font-mono-tech text-[10px] text-[#00d2ff]">P:0° T:+72°</span>
+        </div>
+        <div id="xy-pad" class="relative w-full h-[145px] bg-[#0c0e12] border border-[#323846] rounded cursor-crosshair overflow-hidden mb-1.5">
+          <div id="xy-cross-h" class="absolute left-0 right-0 h-[1px] bg-[#00d2ff]/40 pointer-events-none" style="top:50%"></div>
+          <div id="xy-cross-v" class="absolute top-0 bottom-0 w-[1px] bg-[#00d2ff]/40 pointer-events-none" style="left:50%"></div>
+          <div id="xy-target-dot" class="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full border border-[#00d2ff] bg-[#00d2ff]/15 pointer-events-none" style="left:50%;top:50%"></div>
+          <div id="xy-dot" class="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full bg-[#ff7a18] border-2 border-white shadow-[0_0_10px_#ff7a18] pointer-events-none" style="left:50%;top:50%"></div>
+        </div>
+        <div class="grid grid-cols-5 gap-1">
+          <button data-pos="128,128" class="pill-btn">Plafon</button>
+          <button data-pos="128,194" class="pill-btn">Hátsó fal</button>
+          <button data-pos="128,225" class="pill-btn">Padló</button>
+          <button data-pos="84,194" class="pill-btn">Bal fal</button>
+          <button data-pos="172,194" class="pill-btn">Jobb fal</button>
+        </div>
+      </div>
+
+      <!-- 12-Color Wheel Palette -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2 flex flex-col">
+        <div class="text-xs font-semibold text-gray-200 mb-1.5 flex justify-between items-center">
+          <span>Színkerék (CH7: 11+1)</span>
+          <div class="flex gap-1">
+            <button id="btn-half-color" class="pill-btn">Fél-szín</button>
+            <button id="btn-rainbow" class="pill-btn text-[#00d2ff]">Szivárvány</button>
+          </div>
+        </div>
+        <div id="color-palette-grid" class="grid grid-cols-4 gap-1 flex-1"></div>
+      </div>
+
+      <!-- Visual Gobo Thumbnails + Prism / Strobe -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2 flex flex-col justify-between">
+        <div>
+          <div class="text-xs font-semibold text-gray-200 mb-1.5 flex items-center justify-between">
+            <span>Gobokerék (CH11: 6+1) & Effektek</span>
+            <button id="btn-gobo-editor-pal" class="pill-btn text-[#ff9a3c] border-[#ff7a18]/50">⚙ Szerkesztés</button>
+          </div>
+          <div id="gobo-palette-grid" class="grid grid-cols-4 gap-1 mb-2"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-[#2a2f3a]">
+          <button id="btn-q-prism" class="pill-btn py-1.5">3-oldalú Prizma: KI</button>
+          <button id="btn-q-grot" class="pill-btn py-1.5">Gobo Forgás: KI</button>
+          <button id="btn-q-strobe" class="pill-btn py-1.5">Strobe: KI</button>
+          <button id="btn-q-gscroll" class="pill-btn py-1.5">Gobo Scroll: KI</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: SHOW / CHASE -->
+    <div id="panel-cues" class="hidden flex-1 overflow-y-auto p-2.5 flex flex-col gap-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2">
+        <div class="flex items-center gap-1.5">
+          <button id="btn-chase-play" class="px-3 py-1 rounded bg-[#ff7a18] hover:bg-[#ff9129] text-black font-bold text-xs">▶ CHASE INDÍTÁS</button>
+          <button id="btn-rec-cue" class="px-2.5 py-1 rounded bg-[#242834] hover:bg-red-900/60 border border-red-500/40 text-red-400 font-semibold text-xs">● REC</button>
+          <button id="btn-clr-cue" class="px-2 py-1 rounded bg-[#242834] hover:bg-[#323848] border border-[#3a4254] text-gray-300 text-xs">Töröl</button>
+          <span class="w-[1px] h-4 bg-[#2e3444] mx-1"></span>
+          <button data-demo="1" class="pill-btn">dEn1</button>
+          <button data-demo="2" class="pill-btn">dEn2</button>
+          <button data-demo="3" class="pill-btn">dEn3</button>
+          <button data-demo="0" class="pill-btn text-red-300">Demo KI</button>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          <div class="flex items-center gap-1.5">
+            <span class="text-gray-400">BPM:</span>
+            <input id="chase-bpm" type="range" min="20" max="180" value="65" class="studio-slider cyan w-20" />
+            <span id="chase-bpm-val" class="font-mono-tech text-[#00d2ff] w-7">65</span>
+          </div>
+          <button id="btn-chase-fade" class="pill-btn cyan-active">Fade</button>
+        </div>
+      </div>
+      <div id="cues-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1"></div>
+    </div>
+  </section>
+
+  <!-- GOBO TÁRCSA SZERKESZTŐ (GOBO KONFIGURÁTOR) MODÁLIS PANEL -->
+  <div id="gobo-editor-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#11131b] border border-[#343b4e] rounded-xl shadow-2xl w-full max-w-[1060px] max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-4 py-2.5 bg-[#171a24] border-b border-[#2a2f3c] shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="text-[#ff7a18] text-base">⚙️</span>
+          <div>
+            <div class="text-sm font-bold text-white tracking-wide">GOBO TÁRCSA SZERKESZTŐ <span class="text-[#00d2ff] font-mono-tech text-xs ml-1">MH-660 (6+1 FOGLALAT)</span></div>
+            <div class="text-[10px] text-gray-400">Válassz a 32 fém, dikroikus üveg és textúrált üveg gobo közül, vagy rendezd át őket Drag & Drop-pal!</div>
+          </div>
+        </div>
+        <button id="btn-close-gobo-editor" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-red-900/70 text-gray-300 hover:text-white text-xs font-bold">✕ Bezárás</button>
+      </div>
+
+      <!-- Modal Body: 2 Columns -->
+      <div class="flex-1 overflow-y-auto p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <!-- LEFT COLUMN: Installed 6+1 Gobo Wheel & Slots -->
+        <div class="lg:col-span-5 flex flex-col gap-2.5 bg-[#161922] border border-[#282d3b] rounded-lg p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[#ff7a18] uppercase tracking-wider">Beszerelt Gobótárcsa</span>
+            <span class="text-[10px] font-mono-tech text-gray-400">Slot 0: Nyitott (fix)</span>
+          </div>
+
+          <!-- Interactive 2D Gobo Wheel Graphic + Quick Presets -->
+          <div class="flex flex-col sm:flex-row items-center gap-3 bg-[#0d0f15] border border-[#242936] rounded-lg p-2.5">
+            <canvas id="gobo-wheel-editor-canvas" width="184" height="184" class="w-[170px] h-[170px] shrink-0 rounded-full cursor-pointer"></canvas>
+            <div class="flex-1 w-full space-y-1.5">
+              <div class="text-[10px] font-bold text-gray-300 uppercase">Gyors készlet sablonok:</div>
+              <div class="grid grid-cols-2 sm:grid-cols-1 gap-1">
+                <button data-gpreset="factory" class="pill-btn text-left">🏭 Gyári MH-660</button>
+                <button data-gpreset="club" class="pill-btn text-left">⚡ Klub & Beam (Fém)</button>
+                <button data-gpreset="theater" class="pill-btn text-left">🎭 Színház & Textúra (Üveg)</button>
+                <button data-gpreset="dichro" class="pill-btn text-left">🌈 Dikroikus Show</button>
+                <button data-gpreset="random" class="pill-btn text-left text-[#00d2ff]">🎲 Véletlenszerű (6 db)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 6 Editable Slots List -->
+          <div id="gobo-slots-list" class="space-y-1.5 flex-1"></div>
+        </div>
+
+        <!-- RIGHT COLUMN: 32-Gobo Catalog -->
+        <div class="lg:col-span-7 flex flex-col gap-2.5 bg-[#161922] border border-[#282d3b] rounded-lg p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1 flex-wrap" id="gobo-cat-filters">
+              <button data-gcat="all" class="pill-btn active">Összes (32)</button>
+              <button data-gcat="metal" class="pill-btn">Fém (18)</button>
+              <button data-gcat="dichroic" class="pill-btn">Dikroikus üveg (9)</button>
+              <button data-gcat="textured" class="pill-btn">Textúrált üveg (5)</button>
+            </div>
+            <input id="gobo-search-input" type="text" placeholder="Keresés név szerint..." class="bg-[#0c0e14] border border-[#323848] rounded-md px-2.5 py-1 text-xs text-gray-200 outline-none focus:border-[#00d2ff] w-full sm:w-44" />
+          </div>
+
+          <div class="text-[10px] text-gray-400">
+            Kattints egy gobóra a katalógusban, hogy bekerüljön a kiválasztott (<b id="gobo-target-slot-lbl" class="text-[#ff7a18]">Gobo #1</b>) foglalatba, vagy húzd rá (Drag & Drop) bármelyik helyre!
+          </div>
+
+          <!-- 4-Column Catalog Grid -->
+          <div id="gobo-catalog-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 overflow-y-auto pr-1 max-h-[470px]"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SZIMULÁCIÓ & FIZIKA KONFIGURÁCIÓS MODÁLIS ABLAK -->
+  <div id="sim-config-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#11131b] border border-[#343b4e] rounded-xl shadow-2xl w-full max-w-[920px] max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-4 py-2.5 bg-[#171a24] border-b border-[#2a2f3c] shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="text-indigo-300 text-base">🎛️</span>
+          <div>
+            <div class="text-sm font-bold text-white tracking-wide">SZIMULÁCIÓ & FIZIKA KONFIGURÁCIÓ <span class="text-[#00d2ff] font-mono-tech text-xs ml-1">AUTO-MENTÉS</span></div>
+            <div class="text-[10px] text-gray-400">Állítsd be a Pan/Tilt motorok tehetetlenségét, optikai és renderelési paramétereit — minden módosítás automatikusan mentésre kerül.</div>
+          </div>
+        </div>
+        <button id="btn-close-sim-config" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-red-900/70 text-gray-300 hover:text-white text-xs font-bold">✕ Bezárás</button>
+      </div>
+
+      <!-- Modal Body: 2 Columns -->
+      <div class="flex-1 overflow-y-auto p-3 grid grid-cols-1 lg:grid-cols-2 gap-3 text-[11px]">
+        <!-- LEFT COLUMN: Pan/Tilt Motor Physics & Inertia -->
+        <div class="bg-[#161922] border border-[#282d3b] rounded-lg p-3 space-y-3">
+          <div class="sec-title">1. Pan / Tilt Motorfizika & Tehetetlenség</div>
+
+          <div>
+            <div class="text-[10px] text-gray-400 mb-1.5">Gyors fizika sablonok:</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button data-simpreset="factory" class="pill-btn active">🏭 Gyári MH-660</button>
+              <button data-simpreset="heavy" class="pill-btn">🎬 Nehéz / Mozis</button>
+              <button data-simpreset="club" class="pill-btn">⚡ Gyors Klub / Beam</button>
+              <button data-simpreset="instant" class="pill-btn text-[#00d2ff]">🎯 Direkt (Minimális)</button>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-1 border-t border-[#252b38]">
+            <div>
+              <div class="flex justify-between"><span>Pan max. sebesség (530°):</span><span id="sim-val-panMaxVel" class="font-mono-tech text-[#00d2ff]">220°/s</span></div>
+              <input data-simkey="panMaxVel" type="range" min="60" max="500" step="5" value="220" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Pan gyorsulás / nyomaték:</span><span id="sim-val-panMaxAccel" class="font-mono-tech text-[#00d2ff]">320°/s²</span></div>
+              <input data-simkey="panMaxAccel" type="range" min="60" max="1200" step="10" value="320" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Tilt max. sebesség (280°):</span><span id="sim-val-tiltMaxVel" class="font-mono-tech text-[#00d2ff]">185°/s</span></div>
+              <input data-simkey="tiltMaxVel" type="range" min="60" max="450" step="5" value="185" class="studio-slider cyan w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Tilt gyorsulás / nyomaték:</span><span id="sim-val-tiltMaxAccel" class="font-mono-tech text-[#00d2ff]">380°/s²</span></div>
+              <input data-simkey="tiltMaxAccel" type="range" min="60" max="1200" step="10" value="380" class="studio-slider cyan w-full" />
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-2 border-t border-[#252b38]">
+            <div class="text-[10px] font-bold text-[#ff7a18] uppercase tracking-wider">Ease-In / Ease-Out görbe finomhangolás</div>
+            <div>
+              <div class="flex justify-between"><span>Indulási nyomaték (kisebb = lágyabb ease-in):</span><span id="sim-val-easeInSoftness" class="font-mono-tech text-[#ff9a3c]">35%</span></div>
+              <input data-simkey="easeInSoftness" type="range" min="0.10" max="1.00" step="0.05" value="0.35" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Fékezési arány (ease-out meredekség):</span><span id="sim-val-decelRatio" class="font-mono-tech text-[#ff9a3c]">0.85×</span></div>
+              <input data-simkey="decelRatio" type="range" min="0.40" max="1.40" step="0.05" value="0.85" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Finom megállási zóna (soft landing):</span><span id="sim-val-softLanding" class="font-mono-tech text-[#ff9a3c]">12%</span></div>
+              <input data-simkey="softLanding" type="range" min="0.02" max="0.35" step="0.01" value="0.12" class="studio-slider w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Lamp, Optics, Wheels & Rendering -->
+        <div class="flex flex-col gap-3">
+          <div class="bg-[#161922] border border-[#282d3b] rounded-lg p-3 space-y-2.5">
+            <div class="sec-title">2. Izzó, Optika & 3D Renderelés</div>
+            <div>
+              <div class="flex justify-between"><span>MSD 250 izzó bemelegedési idő:</span><span id="sim-val-lampWarmupSpeed" class="font-mono-tech text-[#00d2ff]">4.0s</span></div>
+              <input data-simkey="lampWarmupSpeed" type="range" min="0.05" max="2.00" step="0.05" value="0.25" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>HEAt visszahűlési védelem (0 = azonnali):</span><span id="sim-val-lampCooldownSec" class="font-mono-tech text-[#00d2ff]">300s</span></div>
+              <input data-simkey="lampCooldownSec" type="range" min="0" max="300" step="5" value="300" class="studio-slider w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Max. fókusz elmosódás (defókusz):</span><span id="sim-val-maxBlurPx" class="font-mono-tech text-[#00d2ff]">14 px</span></div>
+              <input data-simkey="maxBlurPx" type="range" min="0" max="24" step="1" value="14" class="studio-slider cyan w-full" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <div class="flex justify-between"><span>Prizma szórás:</span><span id="sim-val-prismSpread" class="font-mono-tech text-[#00d2ff]">1.32×</span></div>
+                <input data-simkey="prismSpread" type="range" min="1.05" max="1.80" step="0.01" value="1.32" class="studio-slider cyan w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Prizma eltolás:</span><span id="sim-val-prismRadius" class="font-mono-tech text-[#00d2ff]">106 px</span></div>
+                <input data-simkey="prismRadius" type="range" min="50" max="150" step="2" value="106" class="studio-slider cyan w-full" />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <div class="flex justify-between"><span>Vetítés alapfényerő:</span><span id="sim-val-spotIntensity" class="font-mono-tech text-[#00d2ff]">36</span></div>
+                <input data-simkey="spotIntensity" type="range" min="10" max="70" step="1" value="36" class="studio-slider w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Kamera expozíció:</span><span id="sim-val-exposure" class="font-mono-tech text-[#00d2ff]">1.05</span></div>
+                <input data-simkey="exposure" type="range" min="0.50" max="2.00" step="0.05" value="1.05" class="studio-slider w-full" />
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between"><span>Volumetrikus sugár minőség (Ray-March):</span><span id="sim-val-volumetricSteps" class="font-mono-tech text-[#00d2ff]">22 lépés</span></div>
+              <input data-simkey="volumetricSteps" type="range" min="12" max="36" step="2" value="22" class="studio-slider cyan w-full" />
+            </div>
+          </div>
+
+          <div class="bg-[#161922] border border-[#282d3b] rounded-lg p-3 space-y-2.5">
+            <div class="sec-title">3. Kerekek & Atmoszféra Sebessége</div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <div class="flex justify-between"><span>Színkerék seb.:</span><span id="sim-val-colorSpeedScale" class="font-mono-tech text-[#00d2ff]">1.00×</span></div>
+                <input data-simkey="colorSpeedScale" type="range" min="0.25" max="2.50" step="0.05" value="1.00" class="studio-slider cyan w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Gobo forg./scroll:</span><span id="sim-val-goboRotSpeedScale" class="font-mono-tech text-[#00d2ff]">1.00×</span></div>
+                <input data-simkey="goboRotSpeedScale" type="range" min="0.25" max="2.50" step="0.05" value="1.00" class="studio-slider cyan w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Prizma forgás:</span><span id="sim-val-prismRotSpeedScale" class="font-mono-tech text-[#00d2ff]">1.00×</span></div>
+                <input data-simkey="prismRotSpeedScale" type="range" min="0.25" max="2.50" step="0.05" value="1.00" class="studio-slider cyan w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between"><span>Köd sodródás:</span><span id="sim-val-particleDrift" class="font-mono-tech text-[#00d2ff]">100%</span></div>
+                <input data-simkey="particleDrift" type="range" min="0" max="0.15" step="0.005" value="0.025" class="studio-slider w-full" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Footer: Persistence Status & Reset Actions -->
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#171a24] border-t border-[#2a2f3c] shrink-0 text-xs">
+        <div id="sim-save-status" class="font-mono-tech text-[10px] text-emerald-400">Automatikus mentés aktív (localStorage)</div>
+        <div class="flex items-center gap-2">
+          <button id="btn-sim-reset-physics" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-[#31384a] border border-[#3a4254] text-gray-200 text-[11px] font-semibold">↺ Fizika alaphelyzet</button>
+          <button id="btn-sim-reset-all" class="px-2.5 py-1 rounded bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300 text-[11px] font-semibold">🗑 Összes mentés törlése</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
