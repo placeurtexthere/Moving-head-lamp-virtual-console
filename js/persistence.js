@@ -2,7 +2,7 @@
    FULL SETTINGS PERSISTENCE (localStorage AUTO-SAVE & RESTORE)
    Saves simulation physics, environment, DMX state, cues, EZND21 & UI layout.
    ============================================================================ */
-import { DEFAULT_SIM_CONFIG, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG, MAX_FIXTURES, cues } from './config.js';
+import { DEFAULT_SIM_CONFIG, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG, DEFAULT_LIVE_IO_CONFIG, AUDIO_BAND_EFFECTS, MAX_FIXTURES, cues } from './config.js';
 import { state, fixtures, ensureFixtureStates, getActiveFixture, getDmxByRoleFor, syncStateFromActiveFixture } from './state.js';
 import { installedGobos, setInstalledGobos, persistInstalledGobos, GOBO_BY_ID } from './gobos.js';
 
@@ -68,6 +68,19 @@ function buildShowPayload() {
     sim: { ...state.sim },
     rig: { ...state.rig },
     fx: { ...state.fx },
+    liveIo: {
+      audio: {
+        ...state.liveIo.audio,
+        targets: { ...state.liveIo.audio.targets },
+        bandRoutes: {
+          bass: { ...state.liveIo.audio.bandRoutes.bass },
+          mid:  { ...state.liveIo.audio.bandRoutes.mid },
+          high: { ...state.liveIo.audio.bandRoutes.high }
+        }
+      },
+      midiMappings: state.liveIo.midiMappings.map(m => ({ kind: m.kind, ch: m.ch, num: m.num, target: m.target })),
+      bridge: { ...state.liveIo.bridge }
+    },
     env: {
       ...state.env,
       cameraSaved: {
@@ -340,6 +353,47 @@ function applySettingsData(data) {
     persistInstalledGobos();
   }
 
+  if (data.liveIo && typeof data.liveIo === 'object' && !Array.isArray(data.liveIo)) {
+    const lio = data.liveIo;
+    if (lio.audio && typeof lio.audio === 'object' && !Array.isArray(lio.audio)) {
+      const a = lio.audio;
+      if (typeof a.sensitivity === 'number' && Number.isFinite(a.sensitivity)) state.liveIo.audio.sensitivity = Math.max(0.5, Math.min(3.0, a.sensitivity));
+      if (typeof a.smoothing === 'number' && Number.isFinite(a.smoothing)) state.liveIo.audio.smoothing = Math.max(0.2, Math.min(0.9, a.smoothing));
+      if ([1, 2, 4].includes(a.beatDivider)) state.liveIo.audio.beatDivider = a.beatDivider;
+      if (typeof a.muted === 'boolean') state.liveIo.audio.muted = a.muted;
+      if (a.targets && typeof a.targets === 'object' && !Array.isArray(a.targets)) {
+        for (const tk of Object.keys(DEFAULT_LIVE_IO_CONFIG.audio.targets)) {
+          if (typeof a.targets[tk] === 'boolean') state.liveIo.audio.targets[tk] = a.targets[tk];
+        }
+      }
+      if (a.bandRoutes && typeof a.bandRoutes === 'object' && !Array.isArray(a.bandRoutes)) {
+        const validEffs = new Set(AUDIO_BAND_EFFECTS.map(e => e.id));
+        for (const bk of ['bass', 'mid', 'high']) {
+          const br = a.bandRoutes[bk];
+          if (!br || typeof br !== 'object' || Array.isArray(br)) continue;
+          if (typeof br.effect === 'string' && validEffs.has(br.effect)) state.liveIo.audio.bandRoutes[bk].effect = br.effect;
+          if (typeof br.amount === 'number' && Number.isFinite(br.amount)) state.liveIo.audio.bandRoutes[bk].amount = Math.max(0, Math.min(100, Math.round(br.amount)));
+          if (typeof br.invert === 'boolean') state.liveIo.audio.bandRoutes[bk].invert = br.invert;
+        }
+      }
+    }
+    if (Array.isArray(lio.midiMappings)) {
+      state.liveIo.midiMappings = lio.midiMappings
+        .filter(m => m && typeof m === 'object' && (m.kind === 'cc' || m.kind === 'note') &&
+          Number.isInteger(m.ch) && m.ch >= 0 && m.ch <= 15 &&
+          Number.isInteger(m.num) && m.num >= 0 && m.num <= 127 &&
+          typeof m.target === 'string' && m.target.length > 0)
+        .map(m => ({ kind: m.kind, ch: m.ch, num: m.num, target: m.target }));
+    }
+    if (lio.bridge && typeof lio.bridge === 'object' && !Array.isArray(lio.bridge)) {
+      const b = lio.bridge;
+      if (typeof b.url === 'string' && b.url.trim()) state.liveIo.bridge.url = b.url.trim();
+      if (b.protocol === 'artnet' || b.protocol === 'sacn') state.liveIo.bridge.protocol = b.protocol;
+      if (['out', 'in', 'both'].includes(b.direction)) state.liveIo.bridge.direction = b.direction;
+      if (typeof b.universe === 'number' && Number.isFinite(b.universe)) state.liveIo.bridge.universe = Math.max(0, Math.min(15, Math.round(b.universe)));
+    }
+  }
+
   savedUiLayout = data.uiLayout || null;
   lastSavedAt = data.savedAt || null;
   return true;
@@ -504,6 +558,81 @@ function validateShowPayload(data) {
     }
   }
 
+  if ('liveIo' in data && data.liveIo !== undefined) {
+    if (!isPlainObj(data.liveIo)) return 'Hibás "liveIo" szekció (objektum szükséges).';
+    const lio = data.liveIo;
+    if (lio.audio !== undefined) {
+      if (!isPlainObj(lio.audio)) return 'Hibás "liveIo.audio" szekció (objektum szükséges).';
+      const a = lio.audio;
+      if (a.sensitivity !== undefined && (typeof a.sensitivity !== 'number' || !Number.isFinite(a.sensitivity) || a.sensitivity < 0.5 || a.sensitivity > 3.0)) {
+        return 'Hibás "liveIo.audio.sensitivity" érték (0.5–3.0 szükséges).';
+      }
+      if (a.smoothing !== undefined && (typeof a.smoothing !== 'number' || !Number.isFinite(a.smoothing) || a.smoothing < 0.2 || a.smoothing > 0.9)) {
+        return 'Hibás "liveIo.audio.smoothing" érték (0.2–0.9 szükséges).';
+      }
+      if (a.beatDivider !== undefined && ![1, 2, 4].includes(a.beatDivider)) {
+        return 'Hibás "liveIo.audio.beatDivider" érték (engedélyezett: 1, 2, 4).';
+      }
+      if (a.muted !== undefined && typeof a.muted !== 'boolean') {
+        return 'Hibás "liveIo.audio.muted" érték (true/false szükséges).';
+      }
+      if (a.targets !== undefined) {
+        if (!isPlainObj(a.targets)) return 'Hibás "liveIo.audio.targets" szekció (objektum szükséges).';
+        for (const tk of Object.keys(DEFAULT_LIVE_IO_CONFIG.audio.targets)) {
+          if (a.targets[tk] !== undefined && typeof a.targets[tk] !== 'boolean') {
+            return `Hibás "liveIo.audio.targets.${tk}" érték (true/false szükséges).`;
+          }
+        }
+      }
+      if (a.bandRoutes !== undefined) {
+        if (!isPlainObj(a.bandRoutes)) return 'Hibás "liveIo.audio.bandRoutes" szekció (objektum szükséges).';
+        const validEffs = new Set(AUDIO_BAND_EFFECTS.map(e => e.id));
+        for (const bk of ['bass', 'mid', 'high']) {
+          if (a.bandRoutes[bk] === undefined) continue;
+          const br = a.bandRoutes[bk];
+          if (!isPlainObj(br)) return `Hibás "liveIo.audio.bandRoutes.${bk}" szekció (objektum szükséges).`;
+          if (br.effect !== undefined && !validEffs.has(br.effect)) {
+            return `Ismeretlen hang-effekt (${bk}): "${String(br.effect)}".`;
+          }
+          if (br.amount !== undefined && (typeof br.amount !== 'number' || !Number.isFinite(br.amount) || br.amount < 0 || br.amount > 100)) {
+            return `Hibás "liveIo.audio.bandRoutes.${bk}.amount" érték (0–100 szükséges).`;
+          }
+          if (br.invert !== undefined && typeof br.invert !== 'boolean') {
+            return `Hibás "liveIo.audio.bandRoutes.${bk}.invert" érték (true/false szükséges).`;
+          }
+        }
+      }
+    }
+    if (lio.midiMappings !== undefined) {
+      if (!Array.isArray(lio.midiMappings)) return 'Hibás "liveIo.midiMappings" szekció (tömb szükséges).';
+      for (let i = 0; i < lio.midiMappings.length; i++) {
+        const m = lio.midiMappings[i];
+        if (!isPlainObj(m) || (m.kind !== 'cc' && m.kind !== 'note') ||
+          !Number.isInteger(m.ch) || m.ch < 0 || m.ch > 15 ||
+          !Number.isInteger(m.num) || m.num < 0 || m.num > 127 ||
+          typeof m.target !== 'string' || !m.target.trim()) {
+          return `Hibás "liveIo.midiMappings[${i}]" leképezés.`;
+        }
+      }
+    }
+    if (lio.bridge !== undefined) {
+      if (!isPlainObj(lio.bridge)) return 'Hibás "liveIo.bridge" szekció (objektum szükséges).';
+      const b = lio.bridge;
+      if (b.url !== undefined && (typeof b.url !== 'string' || !b.url.trim())) {
+        return 'Hibás "liveIo.bridge.url" érték (szöveg szükséges).';
+      }
+      if (b.protocol !== undefined && b.protocol !== 'artnet' && b.protocol !== 'sacn') {
+        return 'Hibás "liveIo.bridge.protocol" érték (artnet vagy sacn szükséges).';
+      }
+      if (b.direction !== undefined && !['out', 'in', 'both'].includes(b.direction)) {
+        return 'Hibás "liveIo.bridge.direction" érték (out, in vagy both szükséges).';
+      }
+      if (b.universe !== undefined && (!Number.isInteger(b.universe) || b.universe < 0 || b.universe > 15)) {
+        return 'Hibás "liveIo.bridge.universe" érték (0–15 közötti egész szám szükséges).';
+      }
+    }
+  }
+
   return null;
 }
 
@@ -551,9 +680,9 @@ export function restoreSavedUiLayout() {
     const drawer = document.getElementById('env-drawer');
     if (drawer) drawer.classList.toggle('closed', savedUiLayout.envDrawerClosed);
   }
-  if (savedUiLayout.activeTab && ['faders', 'palettes', 'fx', 'cues'].includes(savedUiLayout.activeTab)) {
+  if (savedUiLayout.activeTab && ['faders', 'palettes', 'fx', 'cues', 'liveio'].includes(savedUiLayout.activeTab)) {
     const tab = savedUiLayout.activeTab;
-    ['faders', 'palettes', 'fx', 'cues'].forEach(t => {
+    ['faders', 'palettes', 'fx', 'cues', 'liveio'].forEach(t => {
       const p = document.getElementById(`panel-${t}`);
       const b = document.getElementById(`tab-${t}`);
       if (p) p.classList.toggle('hidden', t !== tab);

@@ -117,6 +117,50 @@ export const DEFAULT_RIG_CONFIG = {
   selectedIdx: -1       // -1 = all fixtures, 0..count-1 = specific fixture
 };
 
+export const AUDIO_BAND_EFFECTS = [
+  { id: 'none',          label: 'KI (Nincs)' },
+  { id: 'dimmer',        label: 'Dimmer (Fényerő)' },
+  { id: 'flash',         label: 'Flash / Fénylöket' },
+  { id: 'panSwing',      label: 'Pan lengés' },
+  { id: 'tiltBounce',    label: 'Tilt bólintás' },
+  { id: 'colorShift',    label: 'Színkerék eltolás' },
+  { id: 'goboSpin',      label: 'Gobo forgás' },
+  { id: 'prismTrigger',  label: '3× Prizma (küszöbre)' },
+  { id: 'strobeTrigger', label: 'Stroboszkóp (küszöbre)' },
+  { id: 'fxSpeed',       label: 'FX sebesség' },
+  { id: 'fxSize',        label: 'FX méret' },
+  { id: 'focusPulse',    label: 'Fókusz pulzus' }
+];
+
+export const DEFAULT_LIVE_IO_CONFIG = {
+  audio: {
+    sensitivity: 1.35,   // 0.5..3.0
+    smoothing: 0.65,     // 0.2..0.9
+    beatDivider: 1,      // 1 | 2 | 4
+    muted: false,        // teszt beat / fájl helyi hangszóró némítás
+    targets: {
+      dimmer: true,
+      flash: true,
+      color: false,
+      cue: false,
+      fxSpeed: false,
+      bpmSync: true
+    },
+    bandRoutes: {
+      bass: { effect: 'dimmer', amount: 75, invert: false },
+      mid:  { effect: 'none',   amount: 70, invert: false },
+      high: { effect: 'none',   amount: 70, invert: false }
+    }
+  },
+  midiMappings: [],      // [{ kind: 'cc'|'note', ch: 0..15, num: 0..127, target: string }]
+  bridge: {
+    url: 'ws://127.0.0.1:8088',
+    protocol: 'artnet',  // 'artnet' | 'sacn'
+    direction: 'out',    // 'out' | 'in' | 'both'
+    universe: 0          // 0..15
+  }
+};
+
 export const SIM_PHYSICS_PRESETS = {
   factory: {
     panMaxVel: 220, panMaxAccel: 320, tiltMaxVel: 185, tiltMaxAccel: 380,

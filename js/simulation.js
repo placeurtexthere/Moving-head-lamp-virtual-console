@@ -17,6 +17,8 @@ import { updateEZNDDisplay } from './eznd21.js';
 import { renderInternalCanvas } from './internalView.js';
 import { applyCue, stepCueFade, updateTelemetryUI } from './consoleUI.js';
 import { computeFixtureFx } from './fxEngine.js';
+import { stepAudioEngine } from './audioEngine.js';
+import { stepDmxBridge } from './dmxBridge.js';
 
 const raycaster = new THREE.Raycaster();
 const tmpOrigin = new THREE.Vector3();
@@ -183,13 +185,18 @@ export function updateSimulation(dt) {
     }
   }
 
+  // Live I/O: Web Audio / BPM & Art-Net / sACN WebSocket Bridge
+  const audioMod = stepAudioEngine(dt);
+  stepDmxBridge(dt);
+
   // Smooth time-based Cue Fade interpolator
   stepCueFade(dt);
 
   // FX Engine phase clocks (pure CPU, zero GPU overhead)
   if (state.fx && state.fx.enabled) {
-    const posHz = state.fx.posBpmSync ? (state.chaseBpm / 240) : state.fx.posSpeed;
-    const beamHz = state.fx.posBpmSync ? (state.chaseBpm / 120) : state.fx.beamSpeed;
+    const fxSpdMul = audioMod.active ? audioMod.fxSpeedMult : 1.0;
+    const posHz = (state.fx.posBpmSync ? (state.chaseBpm / 240) : state.fx.posSpeed) * fxSpdMul;
+    const beamHz = (state.fx.posBpmSync ? (state.chaseBpm / 120) : state.fx.beamSpeed) * fxSpdMul;
     if (state.fx.posShape !== 'off') {
       fxPosClockRad = (fxPosClockRad + dt * posHz * Math.PI * 2) % (Math.PI * 2000);
     }
@@ -284,8 +291,8 @@ export function updateSimulation(dt) {
 
         // FX Engine (Shape Generator: Circle, Figure-8, Pan/Tilt Wave, Ballyhoo, Dim/Color)
         computeFixtureFx(state.fx, i, count, fxPosClockRad, fxBeamClockRad, fxOut);
-        pDeg += fxOut.dPanDeg;
-        tDeg += fxOut.dTiltDeg;
+        pDeg += fxOut.dPanDeg * audioMod.fxSizeMult + audioMod.dPanDeg;
+        tDeg += fxOut.dTiltDeg * audioMod.fxSizeMult + audioMod.dTiltDeg;
 
         if (state.pers.rPAn) pDeg = -pDeg;
         if (state.pers.rTil) tDeg = -tDeg;
@@ -295,7 +302,7 @@ export function updateSimulation(dt) {
         if (fx.fault !== 'CoEr') {
           const chCol = getDmxByRoleFor(dmx, 'color');
           if (chCol <= 127) {
-            const targetColor = ((chCol / 11.0) + fxOut.dColorSlots + 120) % 12;
+            const targetColor = ((chCol / 11.0) + fxOut.dColorSlots + audioMod.dColorSlots + 120) % 12;
             fx.colorWheelPos = stepWheelShortest(
               fx.colorWheelPos, targetColor, 12,
               14.0 * Math.max(0.25, sim.colorSpeedScale), 0.65, dt
@@ -309,7 +316,7 @@ export function updateSimulation(dt) {
 
         const chPr = getDmxByRoleFor(dmx, 'prism');
         if (fx.fault !== 'PrEr') {
-          const targetPrism = chPr >= 96 ? 1.0 : 0.0;
+          const targetPrism = (chPr >= 96 || (audioMod.active && audioMod.prismTrigger)) ? 1.0 : 0.0;
           fx.prismPos = stepValueSmooth(fx.prismPos, targetPrism, 3.0, 0.25, dt);
           fx.prismActive = fx.prismPos >= 0.5;
         }
@@ -340,7 +347,9 @@ export function updateSimulation(dt) {
         }
 
         const chGRot = getDmxByRoleFor(dmx, 'goboRot');
-        if (chGRot <= 127) {
+        if (audioMod.active && audioMod.goboSpinAdd > 0.01) {
+          fx.goboAngle += dt * audioMod.goboSpinAdd;
+        } else if (chGRot <= 127) {
           const targetAngle = (chGRot / 127) * Math.PI * 2;
           fx.goboAngle = stepWheelShortest(
             fx.goboAngle, targetAngle, Math.PI * 2,
@@ -349,7 +358,7 @@ export function updateSimulation(dt) {
         } else if (chGRot <= 190) fx.goboAngle += dt * (5.2 - ((chGRot - 128) / 62) * 4.7) * sim.goboRotSpeedScale;
         else if (chGRot >= 193) fx.goboAngle -= dt * (0.5 + ((chGRot - 193) / 62) * 4.7) * sim.goboRotSpeedScale;
 
-        const targetFocus = getDmxByRoleFor(dmx, 'focus');
+        const targetFocus = Math.max(0, Math.min(255, getDmxByRoleFor(dmx, 'focus') + (audioMod.active ? audioMod.focusOffset : 0)));
         fx.focusDmx = stepValueSmooth(fx.focusDmx, targetFocus, 460, 28, dt);
 
         const chSh = getDmxByRoleFor(dmx, 'shutter');
@@ -357,7 +366,10 @@ export function updateSimulation(dt) {
         let isPulse = false;
         let isStrobe = false;
         let targetShutter = fx.shutterOpenAmount;
-        if (chSh < 32) targetShutter = 0.0;
+        if (audioMod.active && audioMod.strobeTrigger) {
+          targetShutter = (Math.floor(fx.strobeTimer * 28) % 2) === 0 ? 1.0 : 0.0;
+          isStrobe = true;
+        } else if (chSh < 32) targetShutter = 0.0;
         else if (chSh < 64 || (chSh >= 96 && chSh < 128) || (chSh >= 160 && chSh < 192) || chSh >= 224) targetShutter = 1.0;
         else if (chSh < 96) {
           targetShutter = (Math.floor(fx.strobeTimer * (1 + ((chSh - 64) / 31) * 9) * 2) % 2) === 0 ? 1.0 : 0.0;
@@ -373,7 +385,10 @@ export function updateSimulation(dt) {
           fx.shutterOpenAmount = stepValueSmooth(fx.shutterOpenAmount, targetShutter, isStrobe ? 30.0 : 12.0, 0.2, dt);
         }
 
-        const targetDimmer = (getDmxByRoleFor(dmx, 'dimmer') / 255) * (state.grandMaster / 255) * fxOut.dimMult;
+        let targetDimmer = (getDmxByRoleFor(dmx, 'dimmer') / 255) * (state.grandMaster / 255) * fxOut.dimMult;
+        if (audioMod.active) {
+          targetDimmer = Math.min(1.0, targetDimmer * audioMod.dimMult + audioMod.flashAdd * (state.grandMaster / 255));
+        }
         fx.dimmerVal = stepValueSmooth(fx.dimmerVal, targetDimmer, 10.0, 0.15, dt);
       }
 

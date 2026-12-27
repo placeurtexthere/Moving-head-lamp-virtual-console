@@ -7,6 +7,9 @@ import { stage, initThreeJS, rebuildFixtures, rebuildRoomAndProps, applyFixtureM
 import { initSevenSegmentSVG, ezndPress } from './eznd21.js';
 import { buildConsoleUI, buildFadersUI, buildGoboPaletteGrid, renderCuesGrid, bindRangeWheelControls, renderFixtureSelectorBar, syncAllFadersFromState, syncXYPadVisual, syncCueFadeUI, setDMX, setDMXByRole, cancelCueFade, goNextCue } from './consoleUI.js';
 import { bindFxUI, syncFxUIFromState, stopAllFx } from './fxEngine.js';
+import { bindAudioUI, syncAudioUIFromState, stopAudio } from './audioEngine.js';
+import { bindMidiUI, syncMidiUIFromState } from './midiEngine.js';
+import { bindBridgeUI, syncBridgeUIFromState } from './dmxBridge.js';
 import { bindGoboEditorEvents } from './goboEditor.js';
 import { bindSimConfigEvents } from './simConfigUI.js';
 import { applyEnvPreset, syncEnvUIToState, updateEnvFromUI, applyAtmosphereSettings, makeDraggable } from './environment.js';
@@ -70,6 +73,9 @@ function syncControlsFromState() {
   }
   syncCueFadeUI();
   syncFxUIFromState();
+  syncAudioUIFromState();
+  syncMidiUIFromState();
+  syncBridgeUIFromState();
 }
 
 function showIoStatus(msg, isError = false) {
@@ -113,6 +119,9 @@ function bindEvents() {
   bindGoboEditorEvents();
   bindSimConfigEvents();
   bindFxUI();
+  bindAudioUI();
+  bindMidiUI();
+  bindBridgeUI();
   bindRangeWheelControls();
 
   document.getElementById('btn-env-drawer').onclick = () => { document.getElementById('env-drawer').classList.toggle('closed'); scheduleSave(); };
@@ -281,7 +290,7 @@ function bindEvents() {
   // Console tabs & shortcuts
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
     const tab = b.dataset.tab;
-    ['faders','palettes','fx','cues'].forEach(t => {
+    ['faders','palettes','fx','cues','liveio'].forEach(t => {
       const p = document.getElementById(`panel-${t}`);
       const tb = document.getElementById(`tab-${t}`);
       if (p) p.classList.toggle('hidden', t !== tab);
@@ -477,6 +486,9 @@ function bindEvents() {
         syncEnvUIToState();
         syncControlsFromState();
         syncFxUIFromState();
+        syncAudioUIFromState();
+        syncMidiUIFromState();
+        syncBridgeUIFromState();
         syncXYPadVisual(true);
         showIoStatus(`✓ Betöltve: ${file.name} (${res.fixtureCount} lámpa, ${res.cueCount} cue)`);
       } catch (e) {
@@ -515,7 +527,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-window.addEventListener('beforeunload', () => saveAllSettingsNow());
+window.addEventListener('beforeunload', () => { stopAudio(); saveAllSettingsNow(); });
 
 window.addEventListener('load', () => {
   loadSavedSettings();

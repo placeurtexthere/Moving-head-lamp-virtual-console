@@ -419,6 +419,7 @@
         <button data-tab="palettes" id="tab-palettes" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Gyors Paletták & 2D Pad</button>
         <button data-tab="fx" id="tab-fx" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white flex items-center gap-1.5">⚡ FX Engine <span id="fx-tab-dot" class="hidden w-1.5 h-1.5 rounded-full bg-[#ff7a18] shadow-[0_0_6px_#ff7a18]"></span></button>
         <button data-tab="cues" id="tab-cues" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white">Show / Cue List</button>
+        <button data-tab="liveio" id="tab-liveio" class="tab-btn px-3 py-1.5 text-xs font-semibold text-gray-400 hover:text-white flex items-center gap-1.5">🎵 Live I/O <span id="liveio-tab-dot" class="hidden w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]"></span></button>
       </div>
 
       <div class="flex items-center gap-1.5 py-1 flex-wrap">
@@ -649,6 +650,119 @@
       <div id="show-io-status" class="hidden shrink-0 text-[10px] font-mono-tech rounded border px-2 py-1"></div>
       <div id="cues-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1"></div>
     </div>
+
+    <!-- TAB 5: LIVE I/O (WEB AUDIO / BPM, WEB MIDI & ART-NET / sACN BRIDGE) -->
+    <div id="panel-liveio" class="hidden flex-1 overflow-y-auto p-2.5 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      <!-- Card 1: Web Audio (Sound-to-Light & BPM) -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-1.5">
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-semibold text-[#ff9a3c]">Web Audio (Sound-to-Light)</span>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-audio-matrix" class="pill-btn px-1.5 py-0.5 text-[10px] text-[#ff9a3c] border-[#ff7a18]/50">🎛️ Sáv-mátrix</button>
+              <span id="audio-beat-led" class="w-2.5 h-2.5 rounded-full bg-[#2a3040]"></span>
+              <span id="audio-bpm-val" class="text-[11px] font-mono-tech font-bold text-[#00d2ff]">-- BPM</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-1 flex-wrap">
+            <button id="btn-audio-mic" class="pill-btn px-2 py-1">🎤 Mik.</button>
+            <button id="btn-audio-file" class="pill-btn px-2 py-1">🎵 Fájl</button>
+            <input id="input-audio-file" type="file" accept="audio/*" class="hidden" />
+            <button id="btn-audio-test" class="pill-btn px-2 py-1">⚡ Teszt Beat</button>
+            <button id="btn-audio-mute" class="pill-btn px-1.5 py-1" title="Hangszóró némítása">🔊</button>
+            <button id="btn-audio-stop" class="pill-btn px-2 py-1 text-red-300">■</button>
+          </div>
+          <div id="audio-status" class="text-[10px] font-mono-tech text-gray-400 truncate">Inaktív</div>
+          <div id="audio-routes-summary" class="text-[9px] font-mono-tech text-[#00d2ff]/90 truncate">Mély→Dimmer</div>
+          <canvas id="audio-meter-canvas" width="320" height="44" class="w-full h-[44px] rounded border border-[#262b38] bg-[#0c0e14]"></canvas>
+          <div class="grid grid-cols-2 gap-2 text-[10px]">
+            <div class="flex items-center gap-1">
+              <span class="text-gray-400 shrink-0">Érzék.</span>
+              <input id="audio-sens" type="range" min="0.5" max="3.0" step="0.05" value="1.35" class="studio-slider flex-1" />
+              <span id="audio-sens-val" class="font-mono-tech text-[#ff9a3c] w-9 text-right">1.35×</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <span class="text-gray-400 shrink-0">Simít.</span>
+              <input id="audio-smooth" type="range" min="0.2" max="0.9" step="0.05" value="0.65" class="studio-slider cyan flex-1" />
+              <span id="audio-smooth-val" class="font-mono-tech text-[#00d2ff] w-8 text-right">65%</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-1 border-t border-[#2a2f3a] text-[10px]">
+          <div class="grid grid-cols-3 gap-x-2 gap-y-0.5 text-gray-300">
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-dimmer" type="checkbox" checked class="accent-[#ff7a18]" />Dim</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-flash" type="checkbox" checked class="accent-[#ff7a18]" />Flash</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-color" type="checkbox" class="accent-[#00d2ff]" />Szín</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-cue" type="checkbox" class="accent-[#00d2ff]" />Cue</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-fx" type="checkbox" class="accent-[#00d2ff]" />FX</label>
+            <label class="flex items-center gap-1 cursor-pointer"><input id="audio-t-bpm" type="checkbox" checked class="accent-emerald-400" />BPM</label>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <span class="text-gray-500">Osztó:</span>
+            <button data-audio-div="1" class="pill-btn px-1.5 py-0.5 cyan-active">1</button>
+            <button data-audio-div="2" class="pill-btn px-1.5 py-0.5">2</button>
+            <button data-audio-div="4" class="pill-btn px-1.5 py-0.5">4</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Web MIDI (Hardware Controller) -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-1.5">
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-semibold text-[#00d2ff]">Web MIDI Kontroller</span>
+            <button id="btn-midi-connect" class="pill-btn px-2 py-0.5 text-[10px]">🎹 Csatlakozás</button>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[10px] font-mono-tech">
+            <span id="midi-status" class="text-gray-400 truncate">Nincs csatlakoztatva</span>
+            <span id="midi-last-msg" class="text-[#00d2ff] shrink-0">--</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <select id="midi-target-select" class="flex-1 min-w-0 bg-[#0d0f15] border border-[#2d3344] rounded px-1.5 py-1 text-[10px] text-gray-200 outline-none"></select>
+            <button id="btn-midi-learn" class="pill-btn px-2 py-1 text-[10px] shrink-0">🎯 MIDI Learn</button>
+            <button id="btn-midi-clear" class="pill-btn px-1.5 py-1 text-[10px] text-red-300 shrink-0" title="Összes törlése">✕</button>
+          </div>
+        </div>
+        <div id="midi-mappings-list" class="flex-1 min-h-[68px] max-h-[112px] overflow-y-auto space-y-1 bg-[#0c0e14] border border-[#262b38] rounded p-1.5">
+          <div class="text-[10px] text-gray-500 text-center py-2">Nincs mentett MIDI leképezés.</div>
+        </div>
+      </div>
+
+      <!-- Card 3: Art-Net / sACN WebSocket Bridge -->
+      <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-1.5">
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-semibold text-emerald-300">Art-Net / sACN Híd</span>
+            <span id="bridge-rate" class="text-[10px] font-mono-tech text-gray-400">TX 0 / RX 0 Hz</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input id="bridge-url" type="text" value="ws://127.0.0.1:8088" class="flex-1 min-w-0 bg-[#0d0f15] border border-[#2d3344] rounded px-2 py-1 text-[10px] font-mono-tech text-[#00d2ff] outline-none" />
+            <button id="btn-bridge-toggle" class="px-2.5 py-1 rounded text-[11px] font-bold bg-emerald-900/60 hover:bg-emerald-800/70 border border-emerald-500/50 text-emerald-300 shrink-0">🔌 Csatlakozás</button>
+          </div>
+          <div id="bridge-status" class="text-[10px] font-mono-tech text-gray-400 truncate">Leválasztva</div>
+          <div class="flex items-center justify-between gap-2 text-[10px]">
+            <div class="flex items-center gap-1">
+              <span class="text-gray-400">Protokoll:</span>
+              <button data-bridge-proto="artnet" class="pill-btn px-2 py-0.5 active">Art-Net</button>
+              <button data-bridge-proto="sacn" class="pill-btn px-2 py-0.5">sACN</button>
+            </div>
+            <div class="flex items-center gap-1">
+              <button data-bridge-dir="out" class="pill-btn px-1.5 py-0.5 cyan-active">KI</button>
+              <button data-bridge-dir="in" class="pill-btn px-1.5 py-0.5">BE</button>
+              <button data-bridge-dir="both" class="pill-btn px-1.5 py-0.5">KI/BE</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="text-gray-400 shrink-0">Univerzum:</span>
+            <input id="bridge-universe" type="range" min="0" max="15" step="1" value="0" class="studio-slider cyan flex-1" />
+            <span id="bridge-universe-val" class="font-mono-tech text-[#00d2ff] w-7 text-right">U0</span>
+          </div>
+        </div>
+        <div class="text-[9px] font-mono-tech text-gray-400 bg-[#10131a] border border-[#252a38] rounded px-2 py-1 leading-snug">
+          Indítás helyben (npm nélkül): <span class="text-emerald-300">node tools/dmx-bridge.mjs</span>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- GOBO TÁRCSA SZERKESZTŐ (GOBO KONFIGURÁTOR) MODÁLIS PANEL -->
@@ -866,6 +980,109 @@
           <button id="btn-sim-reset-physics" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-[#31384a] border border-[#3a4254] text-gray-200 text-[11px] font-semibold">↺ Fizika alaphelyzet</button>
           <button id="btn-sim-reset-all" class="px-2.5 py-1 rounded bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300 text-[11px] font-semibold">🗑 Összes mentés törlése</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FREKVENCIA-SÁV HANGVEZÉRLÉSI MÁTRIX MODÁLIS ABLAK -->
+  <div id="audio-matrix-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-[#11131b] border border-[#343b4e] rounded-xl shadow-2xl w-full max-w-[780px] max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-2.5 bg-[#171a24] border-b border-[#2a2f3c] shrink-0">
+        <div class="flex items-center gap-2.5">
+          <span class="text-[#ff7a18] text-base">🎛️</span>
+          <div>
+            <div class="text-sm font-bold text-white tracking-wide">HANGVEZÉRLÉSI SÁV-MÁTRIX <span class="text-[#00d2ff] font-mono-tech text-xs ml-1">BASS / MID / HIGH</span></div>
+            <div class="text-[10px] text-gray-400">Rendelj különböző lámpaeffekteket mindhárom frekvencia-tartományhoz valós idejű jelszintmérővel.</div>
+          </div>
+        </div>
+        <button id="btn-close-audio-matrix" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-red-900/70 text-gray-300 hover:text-white text-xs font-bold">✕ Bezárás</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+        <!-- BASS -->
+        <div class="bg-[#161922] border border-[#ff7a18]/35 rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-bold text-[#ff9a3c]">Mély (Bass)</div>
+              <div class="text-[9px] font-mono-tech text-gray-400">20 – 180 Hz</div>
+            </div>
+            <span id="am-val-bass" class="font-mono-tech text-[11px] font-bold text-[#ff9a3c]">0%</span>
+          </div>
+          <div class="h-2 bg-[#0c0e14] border border-[#282d3b] rounded overflow-hidden">
+            <div id="am-bar-bass" class="h-full bg-[#ff7a18] transition-[width] duration-75" style="width:0%"></div>
+          </div>
+          <div>
+            <label class="text-[10px] text-gray-400 block mb-1">Vezérelt effekt:</label>
+            <select id="am-eff-bass" class="w-full bg-[#0d0f15] border border-[#2d3344] rounded px-2 py-1 text-[11px] text-gray-100 outline-none"></select>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] mb-0.5"><span class="text-gray-400">Erősség / Érzék.:</span><span id="am-amt-bass-val" class="font-mono-tech text-[#ff9a3c]">75%</span></div>
+            <input id="am-amt-bass" type="range" min="0" max="100" step="1" value="75" class="studio-slider w-full" />
+          </div>
+          <label class="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer pt-1 border-t border-[#242936]">
+            <input id="am-inv-bass" type="checkbox" class="accent-[#ff7a18]" /> Invertálás (fordított reakció)
+          </label>
+        </div>
+
+        <!-- MID -->
+        <div class="bg-[#161922] border border-[#00d2ff]/35 rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-bold text-[#00d2ff]">Közép (Mid)</div>
+              <div class="text-[9px] font-mono-tech text-gray-400">180 – 2000 Hz</div>
+            </div>
+            <span id="am-val-mid" class="font-mono-tech text-[11px] font-bold text-[#00d2ff]">0%</span>
+          </div>
+          <div class="h-2 bg-[#0c0e14] border border-[#282d3b] rounded overflow-hidden">
+            <div id="am-bar-mid" class="h-full bg-[#00d2ff] transition-[width] duration-75" style="width:0%"></div>
+          </div>
+          <div>
+            <label class="text-[10px] text-gray-400 block mb-1">Vezérelt effekt:</label>
+            <select id="am-eff-mid" class="w-full bg-[#0d0f15] border border-[#2d3344] rounded px-2 py-1 text-[11px] text-gray-100 outline-none"></select>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] mb-0.5"><span class="text-gray-400">Erősség / Érzék.:</span><span id="am-amt-mid-val" class="font-mono-tech text-[#00d2ff]">70%</span></div>
+            <input id="am-amt-mid" type="range" min="0" max="100" step="1" value="70" class="studio-slider cyan w-full" />
+          </div>
+          <label class="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer pt-1 border-t border-[#242936]">
+            <input id="am-inv-mid" type="checkbox" class="accent-[#00d2ff]" /> Invertálás (fordított reakció)
+          </label>
+        </div>
+
+        <!-- HIGH -->
+        <div class="bg-[#161922] border border-emerald-500/35 rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="font-bold text-emerald-300">Magas (High)</div>
+              <div class="text-[9px] font-mono-tech text-gray-400">2 – 12 kHz</div>
+            </div>
+            <span id="am-val-high" class="font-mono-tech text-[11px] font-bold text-emerald-300">0%</span>
+          </div>
+          <div class="h-2 bg-[#0c0e14] border border-[#282d3b] rounded overflow-hidden">
+            <div id="am-bar-high" class="h-full bg-emerald-400 transition-[width] duration-75" style="width:0%"></div>
+          </div>
+          <div>
+            <label class="text-[10px] text-gray-400 block mb-1">Vezérelt effekt:</label>
+            <select id="am-eff-high" class="w-full bg-[#0d0f15] border border-[#2d3344] rounded px-2 py-1 text-[11px] text-gray-100 outline-none"></select>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] mb-0.5"><span class="text-gray-400">Erősség / Érzék.:</span><span id="am-amt-high-val" class="font-mono-tech text-emerald-300">70%</span></div>
+            <input id="am-amt-high" type="range" min="0" max="100" step="1" value="70" class="studio-slider cyan w-full" />
+          </div>
+          <label class="flex items-center gap-1.5 text-[10px] text-gray-300 cursor-pointer pt-1 border-t border-[#242936]">
+            <input id="am-inv-high" type="checkbox" class="accent-emerald-400" /> Invertálás (fordított reakció)
+          </label>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#171a24] border-t border-[#2a2f3c] shrink-0 text-[11px]">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-gray-400 mr-1">Sablonok:</span>
+          <button data-am-preset="club" class="pill-btn px-2 py-1">🔥 Klub Alap</button>
+          <button data-am-preset="techno" class="pill-btn px-2 py-1">⚡ Techno Strobe</button>
+          <button data-am-preset="melodic" class="pill-btn px-2 py-1">🌈 Dallamos Show</button>
+        </div>
+        <button data-am-preset="reset" class="px-2.5 py-1 rounded bg-[#232836] hover:bg-[#31384a] border border-[#3a4254] text-gray-200 font-semibold">↺ Alap</button>
       </div>
     </div>
   </div>

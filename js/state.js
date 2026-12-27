@@ -1,7 +1,7 @@
 /* ============================================================================
    CENTRAL SIMULATION STATE, MULTI-FIXTURE RIG ARRAY & SHARED HELPERS
    ============================================================================ */
-import { PROTOCOL_16, INITIAL_DMX, DEFAULT_SIM_CONFIG, MAX_FIXTURES, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG } from './config.js';
+import { PROTOCOL_16, INITIAL_DMX, DEFAULT_SIM_CONFIG, MAX_FIXTURES, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG, DEFAULT_LIVE_IO_CONFIG } from './config.js';
 
 export const state = {
   power: true,
@@ -23,6 +23,21 @@ export const state = {
 
   // FX Engine (Shape Generator) Configuration
   fx: { ...DEFAULT_FX_CONFIG },
+
+  // Live I/O (Web Audio / BPM, Web MIDI & Art-Net / sACN Bridge)
+  liveIo: {
+    audio: {
+      ...DEFAULT_LIVE_IO_CONFIG.audio,
+      targets: { ...DEFAULT_LIVE_IO_CONFIG.audio.targets },
+      bandRoutes: {
+        bass: { ...DEFAULT_LIVE_IO_CONFIG.audio.bandRoutes.bass },
+        mid:  { ...DEFAULT_LIVE_IO_CONFIG.audio.bandRoutes.mid },
+        high: { ...DEFAULT_LIVE_IO_CONFIG.audio.bandRoutes.high }
+      }
+    },
+    midiMappings: [],
+    bridge: { ...DEFAULT_LIVE_IO_CONFIG.bridge }
+  },
 
   // Environment Settings
   env: {
