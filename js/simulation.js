@@ -10,7 +10,7 @@ import {
 } from './state.js';
 import { renderFixtureOpticalTile, getAtlasTile, opticalAtlas } from './optics.js';
 import {
-  stage, projectorUniforms, updateFreeCamera,
+  stage, projectorUniforms, updateFreeCamera, shadowAtlas, renderFixtureShadowTile,
   FIXTURE_LENS_Z, FIXTURE_BEAM_R0, FIXTURE_INTERNAL_OPTICS
 } from './stage3d.js';
 import { updateEZNDDisplay } from './eznd21.js';
@@ -141,6 +141,8 @@ export function updateSimulation(dt) {
   }
 
   projectorUniforms.uOpticalAtlas.value = opticalAtlas.texture;
+  projectorUniforms.uShadowAtlas.value = shadowAtlas.texture;
+  projectorUniforms.uShadowsOn.value = sim.shadowsOn ? 1.0 : 0.0;
   projectorUniforms.uProjCount.value = count;
 
   const activeFx = getActiveFixture();
@@ -394,7 +396,7 @@ export function updateSimulation(dt) {
     m.opticsGroup.getWorldQuaternion(tmpQuat);
     tmpDir.set(0, 0, 1).applyQuaternion(tmpQuat).normalize();
 
-    // Cached per-fixture raycast against pre-filtered stageSurfaces
+    // Cached per-fixture raycast: props+room for HUD/focus, room-only for volumetric cone bound
     const rayKey = `${stage.roomVersion}|${Math.round(tmpOrigin.x * 1000)}|${Math.round(tmpOrigin.y * 1000)}|${Math.round(tmpOrigin.z * 1000)}|${Math.round(tmpDir.x * 2000)}|${Math.round(tmpDir.y * 2000)}|${Math.round(tmpDir.z * 2000)}`;
     if (rayKey !== fx.lastRayKey) {
       fx.lastRayKey = rayKey;
@@ -403,8 +405,11 @@ export function updateSimulation(dt) {
       const hits = raycaster.intersectObjects(stage.stageSurfaces);
       fx.cachedHasHit = hits.length > 0;
       fx.cachedHitDist = fx.cachedHasHit ? hits[0].distance : 16.0;
+      const roomHits = raycaster.intersectObjects(stage.roomSurfaces || stage.stageSurfaces);
+      fx.cachedRoomHitDist = roomHits.length > 0 ? roomHits[0].distance : fx.cachedHitDist;
     }
     const hitDist = fx.cachedHitDist;
+    const volHitDist = sim.shadowsOn ? Math.max(hitDist, fx.cachedRoomHitDist) : hitDist;
     fx.lastHitDist = hitDist;
 
     // Compute optimal focus & defocus blur
@@ -434,9 +439,12 @@ export function updateSimulation(dt) {
 
     // Update Volumetric Ray-Marched Gobo Beam Cone for fixture i
     const visibleBeam = effOut > 0.005;
+    if (visibleBeam && sim.shadowsOn) {
+      renderFixtureShadowTile(fx, i, tmpOrigin, tmpDir, halfAngleDeg);
+    }
     m.beamMesh.visible = visibleBeam;
     if (visibleBeam) {
-      const beamLen = Math.min(24.0, hitDist + 0.5);
+      const beamLen = Math.min(24.0, volHitDist + 0.5);
       const rEnd = FIXTURE_BEAM_R0 + beamLen * tanA;
       m.beamMesh.scale.set(rEnd, rEnd, beamLen);
       m.beamMesh.updateMatrixWorld();
@@ -453,11 +461,13 @@ export function updateSimulation(dt) {
 
       const u = m.beamMat.uniforms;
       u.uOpticalMap.value = opticalAtlas.texture;
+      u.uShadowAtlas.value = shadowAtlas.texture;
+      u.uShadowsOn.value = sim.shadowsOn ? 1.0 : 0.0;
       u.uAtlasTile.value.set(tile.col, tile.row, tile.invGrid, 0.0);
       u.uBeamLength.value = beamLen;
       u.uTanHalfAngle.value = tanA;
       u.uHaze.value = hazeVal;
-      u.uHitDist.value = hitDist;
+      u.uHitDist.value = volHitDist;
       u.uRoomHalfW.value = halfW;
       u.uRoomHalfD.value = halfD;
       u.uRoomH.value = roomH;

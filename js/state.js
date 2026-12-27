@@ -133,8 +133,10 @@ export function createFixtureState(idx, templateDmx = INITIAL_DMX) {
     resetTimer: 0,
     fault: null,
     lastRayKey: '',
+    lastShadowKey: '',
     cachedHasHit: false,
     cachedHitDist: 16.0,
+    cachedRoomHitDist: 16.0,
     lastOpticalKey: '',
     mesh3d: null
   };

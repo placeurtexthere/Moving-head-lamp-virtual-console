@@ -67,6 +67,12 @@
     </div>
   </header>
 
+  <!-- NON-CHROMIUM COMPATIBILITY BANNER (OPTION A: FRIENDLY DISMISSIBLE) -->
+  <div id="browser-compat-banner" class="hidden flex items-center justify-between gap-3 px-3 py-1 bg-amber-950/90 border-b border-amber-500/40 text-amber-200 text-[11px] shrink-0 z-40">
+    <span>⚡ <b>Chromium-optimalizált szimulátor:</b> A maximális 3D teljesítményhez és a későbbi Web MIDI / USB-DMX funkciókhoz <b>Chrome / Edge / Brave / Arc</b> böngésző ajánlott. Más böngészőben egyes funkciók korlátozottak lehetnek.</span>
+    <button id="btn-close-browser-banner" class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-100 text-[10px] font-semibold shrink-0">Értem ✕</button>
+  </div>
+
   <!-- 3D STAGE VIEWPORT -->
   <section id="stage-container" class="relative flex-1 min-h-[260px] bg-[#06070a] overflow-hidden">
     <canvas id="three-canvas" class="w-full h-full block"></canvas>
@@ -700,9 +706,10 @@
               <div class="flex justify-between"><span>Objektív becsillanás (Lens Glare):</span><span id="sim-val-lensGlare" class="font-mono-tech text-[#00d2ff]">100%</span></div>
               <input data-simkey="lensGlare" type="range" min="0" max="2.0" step="0.05" value="1.0" class="studio-slider w-full" />
             </div>
-            <div class="grid grid-cols-2 gap-1.5 pt-0.5 text-[10px]">
-              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricJitter" type="checkbox" checked class="accent-[#00d2ff]"><span>IGN Dither (sávosodás-gátló)</span></label>
-              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricHalfRes" type="checkbox" class="accent-[#00d2ff]"><span>Félfelbontású köd (turbó mód)</span></label>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-0.5 text-[10px]">
+              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricJitter" type="checkbox" checked class="accent-[#00d2ff]"><span>IGN Dither</span></label>
+              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="volumetricHalfRes" type="checkbox" class="accent-[#00d2ff]"><span>0.65× köd (turbó)</span></label>
+              <label class="flex items-center gap-1.5 bg-[#12151d] px-2 py-1.5 rounded border border-[#2a2f3c] cursor-pointer"><input data-simkey="shadowsOn" type="checkbox" checked class="accent-[#00d2ff]"><span>Valódi árnyékok</span></label>
             </div>
           </div>
 

@@ -75,6 +75,7 @@ export const DEFAULT_SIM_CONFIG = {
   volumetricSteps: 24,     // ray-marching steps (12..40; smooth unbroken rays)
   volumetricJitter: true,  // Interleaved Gradient Noise gentle ray-march dithering
   volumetricHalfRes: false,// Optional 0.65x turbo volumetric buffer for 8-16 lamp rigs
+  shadowsOn: true,         // Dirty-flag cached 256x256/tile Shadow Atlas (projection + god rays)
   lensGlare: 1.0,          // Camera-angle objective lens glare intensity (0..2)
   exposure: 1.05,          // renderer ACES tone mapping exposure
 

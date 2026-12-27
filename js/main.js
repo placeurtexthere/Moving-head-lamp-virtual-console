@@ -68,7 +68,34 @@ function syncControlsFromState() {
   }
 }
 
+export function isChromiumBrowser() {
+  if (typeof navigator === 'undefined') return true;
+  if (navigator.userAgentData && Array.isArray(navigator.userAgentData.brands)) {
+    return navigator.userAgentData.brands.some(b => /Chrom|Edge|Opera|Brave/i.test(b.brand));
+  }
+  const ua = navigator.userAgent || '';
+  return (/Chrome|Chromium|Edg\/|OPR\//i.test(ua)) && !/Firefox|FxiOS/i.test(ua);
+}
+
+function initBrowserCompatBanner() {
+  const banner = document.getElementById('browser-compat-banner');
+  const closeBtn = document.getElementById('btn-close-browser-banner');
+  if (!banner) return;
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem('mh660_browser_warn_dismissed') === '1'; } catch (e) {}
+  if (!isChromiumBrowser() && !dismissed) {
+    banner.classList.remove('hidden');
+  }
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      banner.classList.add('hidden');
+      try { sessionStorage.setItem('mh660_browser_warn_dismissed', '1'); } catch (e) {}
+    };
+  }
+}
+
 function bindEvents() {
+  initBrowserCompatBanner();
   bindGoboEditorEvents();
   bindSimConfigEvents();
   bindRangeWheelControls();

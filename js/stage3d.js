@@ -22,13 +22,28 @@ export const FIXTURE_INTERNAL_OPTICS = {
   shutterTravelX: 0.038
 };
 
+export const SHADOW_TILE_SIZE = 256;
+export const SHADOW_FAR = 32.0;
+
+export const shadowAtlas = {
+  texture: null,
+  grid: 1,
+  invGrid: 1.0,
+  tileSize: SHADOW_TILE_SIZE,
+  rt: null
+};
+
 export const projectorUniforms = {
   uOpticalAtlas: { value: null },
+  uShadowAtlas:  { value: null },
   uProjCount:    { value: 1 },
   uProjInvMat:   { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Matrix4()) },
+  uShadowMat:    { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Matrix4()) },
   uProjPos:      { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector3()) },
   uProjParams:   { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector4(0, 0, 0, 1)) },
-  uProjCone:     { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector2(0.16, 45.0)) }
+  uProjCone:     { value: Array.from({ length: MAX_FIXTURES }, () => new THREE.Vector2(0.16, 45.0)) },
+  uShadowTexel:  { value: 1.0 / SHADOW_TILE_SIZE },
+  uShadowsOn:    { value: 1.0 }
 };
 
 export const stage = {
@@ -39,6 +54,7 @@ export const stage = {
   fixturesGroup: null,
   fixtureMeshes: [],
   sharedHousingMat: null,
+  roomSurfaces: [],
   stageSurfaces: [],
   roomVersion: 0,
   // Primary fixture aliases (kept synced with fixtureMeshes[0])
@@ -57,12 +73,15 @@ let volDepthMat = null;
 let volCompositeScene = null;
 let volCompositeCam = null;
 let volCompositeMat = null;
+let shadowCam = null;
+let shadowDepthMat = null;
 let lastCssW = 1280;
 let lastCssH = 720;
 let freeCamCanvas = null;
 let pointerLocked = false;
 const tmpClearColor = new THREE.Color();
 const tmpDrawBufSize = new THREE.Vector2();
+const tmpShadowLook = new THREE.Vector3();
 
 const spectator = {
   pos: new THREE.Vector3(0, 1.68, 3.8),
@@ -308,13 +327,172 @@ function initVolumetricPipeline(cssW, cssH) {
   resizeVolumetricBuffers(cssW, cssH);
 }
 
+function createLinearDepthMaterial(farDist) {
+  // 24-bit RGBA8 linear viewZ depth encoder (100% compatible across Chromium/Safari/Firefox)
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uCamFar: { value: farDist }
+    },
+    vertexShader: `
+      varying float vViewZ;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewZ = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uCamFar;
+      varying float vViewZ;
+      void main() {
+        float d = clamp(vViewZ / uCamFar, 0.0, 0.99999);
+        float r = floor(d * 255.0);
+        float rem1 = d * 255.0 - r;
+        float g = floor(rem1 * 255.0);
+        float rem2 = rem1 * 255.0 - g;
+        float b = floor(rem2 * 255.0);
+        gl_FragColor = vec4(r / 255.0, g / 255.0, b / 255.0, 1.0);
+      }
+    `,
+    side: THREE.FrontSide,
+    depthTest: true,
+    depthWrite: true
+  });
+}
+
+export function ensureShadowAtlasForCount(count) {
+  if (!shadowCam) {
+    shadowCam = new THREE.PerspectiveCamera(26, 1.0, 0.12, SHADOW_FAR);
+    shadowCam.layers.set(0);
+  }
+  if (!shadowDepthMat) {
+    shadowDepthMat = createLinearDepthMaterial(SHADOW_FAR);
+  }
+  const newGrid = count <= 1 ? 1 : (count <= 4 ? 2 : 4);
+  if (shadowAtlas.rt && shadowAtlas.grid === newGrid) return false;
+
+  if (shadowAtlas.rt && typeof shadowAtlas.rt.dispose === 'function') {
+    shadowAtlas.rt.dispose();
+  }
+  const dim = newGrid * SHADOW_TILE_SIZE;
+  const rt = new THREE.WebGLRenderTarget(dim, dim, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    type: THREE.UnsignedByteType
+  });
+  rt.texture.colorSpace = THREE.NoColorSpace;
+  rt.texture.generateMipmaps = false;
+
+  shadowAtlas.rt = rt;
+  shadowAtlas.texture = rt.texture;
+  shadowAtlas.grid = newGrid;
+  shadowAtlas.invGrid = 1.0 / newGrid;
+  projectorUniforms.uShadowAtlas.value = rt.texture;
+
+  // Clear entire atlas to max depth (unoccluded) so unused tiles never falsely shadow
+  if (stage.renderer) {
+    const renderer = stage.renderer;
+    const prevRT = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
+    renderer.getClearColor(tmpClearColor);
+    const prevAlpha = renderer.getClearAlpha();
+    const prevTM = renderer.toneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0xffffff, 1);
+    renderer.clear(true, true, false);
+    renderer.setRenderTarget(prevRT);
+    renderer.toneMapping = prevTM;
+    renderer.setClearColor(tmpClearColor, prevAlpha);
+  }
+  return true;
+}
+
 /**
- * Injects the Unified 1-Sampler GPU Optical Atlas Projector into any MeshStandardMaterial.
- * Supports up to MAX_FIXTURES (16) simultaneous projected gobos with ONLY ONE texture unit
- * and zero shader recompilation when changing rig fixture count!
+ * Renders ONE fixture's 256x256 24-bit RGBA8 linear depth tile into the shared Shadow Atlas.
+ * Dirty-flag cached: returns false (0 GPU passes) when fixture & room have not moved!
+ */
+export function renderFixtureShadowTile(fx, idx, origin, dir, halfAngleDeg) {
+  const renderer = stage.renderer;
+  if (!renderer || !shadowAtlas.rt || !shadowCam || !shadowDepthMat || !fx.mesh3d) return false;
+
+  const shadowFov = Math.min(85, halfAngleDeg * 2.0 + 4.0);
+  shadowCam.fov = shadowFov;
+  shadowCam.aspect = 1.0;
+  shadowCam.near = 0.12;
+  shadowCam.far = SHADOW_FAR;
+  shadowCam.position.copy(origin);
+  if (Math.abs(dir.y) > 0.98) shadowCam.up.set(0, 0, 1);
+  else shadowCam.up.set(0, 1, 0);
+  tmpShadowLook.copy(origin).add(dir);
+  shadowCam.lookAt(tmpShadowLook);
+  shadowCam.updateMatrixWorld(true);
+  shadowCam.updateProjectionMatrix();
+
+  projectorUniforms.uShadowMat.value[idx].multiplyMatrices(
+    shadowCam.projectionMatrix,
+    shadowCam.matrixWorldInverse
+  );
+  if (fx.mesh3d.beamMat && fx.mesh3d.beamMat.uniforms.uShadowMat) {
+    fx.mesh3d.beamMat.uniforms.uShadowMat.value.copy(projectorUniforms.uShadowMat.value[idx]);
+  }
+
+  const shadowKey = `${stage.roomVersion}|${shadowAtlas.grid}|${Math.round(origin.x * 1000)}|${Math.round(origin.y * 1000)}|${Math.round(origin.z * 1000)}|${Math.round(dir.x * 2000)}|${Math.round(dir.y * 2000)}|${Math.round(dir.z * 2000)}|${Math.round(shadowFov * 20)}`;
+  if (shadowKey === fx.lastShadowKey) return false;
+  fx.lastShadowKey = shadowKey;
+
+  const g = shadowAtlas.grid;
+  const col = idx % g;
+  const row = Math.floor(idx / g);
+  const vx = col * SHADOW_TILE_SIZE;
+  const vy = row * SHADOW_TILE_SIZE;
+  const rt = shadowAtlas.rt;
+
+  const prevRT = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
+  const prevTM = renderer.toneMapping;
+  const prevAC = renderer.autoClear;
+  renderer.getClearColor(tmpClearColor);
+  const prevAlpha = renderer.getClearAlpha();
+  const prevVisible = fx.mesh3d.root.visible;
+
+  // Exclude only this fixture's own housing to prevent self-shadowing
+  fx.mesh3d.root.visible = false;
+  shadowDepthMat.uniforms.uCamFar.value = SHADOW_FAR;
+  shadowCam.layers.set(0);
+
+  rt.viewport.set(vx, vy, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE);
+  rt.scissor.set(vx, vy, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE);
+  rt.scissorTest = true;
+
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.autoClear = false;
+  renderer.setRenderTarget(rt);
+  renderer.setClearColor(0xffffff, 1);
+  renderer.clear(true, true, false);
+  stage.scene.overrideMaterial = shadowDepthMat;
+  renderer.render(stage.scene, shadowCam);
+  stage.scene.overrideMaterial = null;
+  rt.scissorTest = false;
+
+  fx.mesh3d.root.visible = prevVisible;
+  renderer.setRenderTarget(prevRT);
+  renderer.toneMapping = prevTM;
+  renderer.autoClear = prevAC;
+  renderer.setClearColor(tmpClearColor, prevAlpha);
+  return true;
+}
+
+/**
+ * Injects the Unified 1-Sampler GPU Optical Atlas Projector + 1-Sampler Shadow Atlas
+ * (5-tap PCF soft shadows) into any MeshStandardMaterial.
+ * Supports up to MAX_FIXTURES (16) simultaneous lamps with zero shader recompilation!
  */
 export function enhanceMaterialWithProjectors(mat) {
-  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v2';
+  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v3';
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, projectorUniforms);
 
@@ -343,13 +521,25 @@ vProjWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
         `#include <common>
 #define MAX_MH660_PROJ ${MAX_FIXTURES}
 uniform sampler2D uOpticalAtlas;
+uniform sampler2D uShadowAtlas;
 uniform int uProjCount;
 uniform mat4 uProjInvMat[MAX_MH660_PROJ];
+uniform mat4 uShadowMat[MAX_MH660_PROJ];
 uniform vec3 uProjPos[MAX_MH660_PROJ];
 uniform vec4 uProjParams[MAX_MH660_PROJ];
 uniform vec2 uProjCone[MAX_MH660_PROJ];
+uniform float uShadowTexel;
+uniform float uShadowsOn;
 varying vec3 vProjWorldPos;
-varying vec3 vProjWorldNormal;`
+varying vec3 vProjWorldNormal;
+
+float mh660SampleShadow(vec2 atlasUv, float refZ, float bias) {
+  vec3 _enc = texture2D(uShadowAtlas, atlasUv).rgb;
+  float _normZ = _enc.r + _enc.g / 255.0 + _enc.b / 65025.0;
+  if (_normZ > 0.995) return 1.0;
+  float _blockerZ = _normZ * ${SHADOW_FAR.toFixed(1)};
+  return (refZ - bias <= _blockerZ) ? 1.0 : 0.0;
+}`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -376,12 +566,35 @@ varying vec3 vProjWorldNormal;`
     float _ndotl = max( 0.0, dot( _pN, _toL / _dist ) );
     if ( _ndotl <= 0.001 ) continue;
 
+    float _shadow = 1.0;
+    if ( uShadowsOn > 0.5 ) {
+      vec4 _sp = uShadowMat[i] * vec4( vProjWorldPos, 1.0 );
+      if ( _sp.w > 0.12 ) {
+        vec2 _sUv = ( _sp.xy / _sp.w ) * 0.5 + 0.5;
+        if ( _sUv.x > 0.004 && _sUv.x < 0.996 && _sUv.y > 0.004 && _sUv.y < 0.996 ) {
+          float _invG = uProjParams[i].w;
+          vec2 _tileBase = uProjParams[i].yz * _invG;
+          vec2 _tMin = _tileBase + vec2( 0.004 * _invG );
+          vec2 _tMax = _tileBase + vec2( 0.996 * _invG );
+          vec2 _aUv = _tileBase + _sUv * _invG;
+          float _step = uShadowTexel * _invG;
+          float _bias = mix( 0.055, 0.018, _ndotl );
+          _shadow = mh660SampleShadow( _aUv, _sp.w, _bias ) * 0.28;
+          _shadow += mh660SampleShadow( clamp( _aUv + vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv - vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv + vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv - vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+        }
+      }
+    }
+    if ( _shadow <= 0.001 ) continue;
+
     _localUv.y = 1.0 - _localUv.y;
     vec2 _atlasUv = ( uProjParams[i].yz + clamp( _localUv, 0.002, 0.998 ) ) * uProjParams[i].w;
     vec3 _pCol = texture2D( uOpticalAtlas, _atlasUv ).rgb;
     vec3 _pLin = _pCol * _pCol;
     float _distAtten = 1.0 / ( 0.65 + 0.025 * _dist2 );
-    _projAccum += _pLin * _ndotl * _distAtten * _pInt;
+    _projAccum += _pLin * _ndotl * _distAtten * _pInt * _shadow;
   }
   reflectedLight.directDiffuse += _projAccum * RECIPROCAL_PI * diffuseColor.rgb;
 }`
@@ -468,6 +681,9 @@ function createVolumetricBeamMaterial(tile) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uOpticalMap:   { value: opticalAtlas.texture },
+      uShadowAtlas:  { value: shadowAtlas.texture },
+      uShadowMat:    { value: new THREE.Matrix4() },
+      uShadowsOn:    { value: state.sim.shadowsOn ? 1.0 : 0.0 },
       uAtlasTile:    { value: new THREE.Vector4(tile.col, tile.row, tile.invGrid, 0.0) },
       uBeamLength:   { value: 16.0 },
       uTanHalfAngle: { value: Math.tan(THREE.MathUtils.degToRad(9)) },
@@ -502,6 +718,9 @@ function createVolumetricBeamMaterial(tile) {
     `,
     fragmentShader: `
       uniform sampler2D uOpticalMap;
+      uniform sampler2D uShadowAtlas;
+      uniform mat4 uShadowMat;
+      uniform float uShadowsOn;
       uniform sampler2D uDepthTex;
       uniform vec2 uViewportSize;
       uniform float uCamNear;
@@ -617,15 +836,32 @@ function createVolumetricBeamMaterial(tile) {
               bool insideRoom = (uClipRoom <= 0.5) ||
                 (wp.y >= 0.0 && wp.y <= uRoomH && abs(wp.x) <= uRoomHalfW && abs(wp.z) <= uRoomHalfD);
               if (insideRoom) {
-                float radial = sqrt(r2) / rAtZ;
-                vec2 localUv = (p.xy / (2.0 * rAtZ)) + 0.5;
-                localUv.y = 1.0 - localUv.y;
-                vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
-                vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
-                float edgeSoft = 1.0 - smoothstep(0.86, 1.0, radial);
-                float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
-                float depthFade = smoothstep(0.0, 0.14, sceneRayDist - tCur);
-                accum += sampleCol * atten * edgeSoft * zMask * depthFade * hazeWisp(wp) * dt;
+                float shadowVis = 1.0;
+                if (uShadowsOn > 0.5) {
+                  vec4 sp = uShadowMat * vec4(wp, 1.0);
+                  if (sp.w > 0.12) {
+                    vec2 sUv = (sp.xy / sp.w) * 0.5 + 0.5;
+                    if (sUv.x > 0.004 && sUv.x < 0.996 && sUv.y > 0.004 && sUv.y < 0.996) {
+                      vec3 sEnc = texture2D(uShadowAtlas, (uAtlasTile.xy + sUv) * uAtlasTile.z).rgb;
+                      float sNorm = sEnc.r + sEnc.g / 255.0 + sEnc.b / 65025.0;
+                      if (sNorm < 0.995) {
+                        float blockerZ = sNorm * ${SHADOW_FAR.toFixed(1)};
+                        shadowVis = 1.0 - smoothstep(blockerZ - 0.03, blockerZ + 0.06, sp.w);
+                      }
+                    }
+                  }
+                }
+                if (shadowVis > 0.001) {
+                  float radial = sqrt(r2) / rAtZ;
+                  vec2 localUv = (p.xy / (2.0 * rAtZ)) + 0.5;
+                  localUv.y = 1.0 - localUv.y;
+                  vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
+                  vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
+                  float edgeSoft = 1.0 - smoothstep(0.86, 1.0, radial);
+                  float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
+                  float depthFade = smoothstep(0.0, 0.14, sceneRayDist - tCur);
+                  accum += sampleCol * atten * edgeSoft * zMask * depthFade * shadowVis * hazeWisp(wp) * dt;
+                }
               }
             }
           }
@@ -827,13 +1063,17 @@ export function rebuildFixtures() {
 
   ensureFixtureStates(state.rig.count);
   const atlasResized = ensureAtlasForCount(state.rig.count);
+  const shadowResized = ensureShadowAtlasForCount(state.rig.count);
   projectorUniforms.uOpticalAtlas.value = opticalAtlas.texture;
+  projectorUniforms.uShadowAtlas.value = shadowAtlas.texture;
   projectorUniforms.uProjCount.value = state.rig.count;
 
   for (let i = 0; i < fixtures.length; i++) {
     const fx = fixtures[i];
     if (atlasResized) fx.lastOpticalKey = '';
+    if (shadowResized) fx.lastShadowKey = '';
     fx.lastRayKey = '';
+    fx.lastShadowKey = '';
     const mesh3d = buildMH660Instance(i);
     fx.mesh3d = mesh3d;
     stage.fixtureMeshes.push(mesh3d);
@@ -1045,8 +1285,9 @@ export function rebuildRoomAndProps() {
     stage.humanGroup.add(body, head, legL, legR);
     stage.humanGroup.position.set(2.5, 0, -D / 2 + 2.4);
   }
+  stage.roomSurfaces = stage.roomGroup.children.filter(o => o.name === 'stageSurface');
   stage.stageSurfaces = [
-    ...stage.roomGroup.children.filter(o => o.name === 'stageSurface'),
+    ...stage.roomSurfaces,
     ...stage.djGroup.children,
     ...stage.humanGroup.children,
     ...stage.trussGroup.children
@@ -1105,8 +1346,12 @@ export function applyFixtureMount() {
       root.position.set(e.fixX + ox, Math.min(e.height - 1, 2.2 + e.fixY * 0.4) + oy, -e.depth / 2 + 0.005 + oz);
       root.rotation.set(Math.PI / 2, 0, 0);
     }
-    if (fixtures[i]) fixtures[i].lastRayKey = '';
+    if (fixtures[i]) {
+      fixtures[i].lastRayKey = '';
+      fixtures[i].lastShadowKey = '';
+    }
   }
+  stage.roomVersion++;
 }
 
 function buildHazeParticles() {
@@ -1128,9 +1373,12 @@ export function applySimulationVisuals() {
   if (stage.renderer) stage.renderer.toneMappingExposure = state.sim.exposure;
   const steps = Math.round(state.sim.volumetricSteps);
   const jitter = state.sim.volumetricJitter ? 1.0 : 0.0;
+  const shadowsOn = state.sim.shadowsOn ? 1.0 : 0.0;
+  projectorUniforms.uShadowsOn.value = shadowsOn;
   stage.fixtureMeshes.forEach(m => {
     if (m.beamMat && m.beamMat.uniforms.uSteps) m.beamMat.uniforms.uSteps.value = steps;
     if (m.beamMat && m.beamMat.uniforms.uJitter) m.beamMat.uniforms.uJitter.value = jitter;
+    if (m.beamMat && m.beamMat.uniforms.uShadowsOn) m.beamMat.uniforms.uShadowsOn.value = shadowsOn;
   });
   resizeVolumetricBuffers(lastCssW, lastCssH);
 }
