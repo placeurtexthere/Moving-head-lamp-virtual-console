@@ -519,6 +519,8 @@ export function renderFixtureShadowTile(fx, idx, origin, dir, halfAngleDeg) {
   rt.scissor.set(vx, vy, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE);
   rt.scissorTest = true;
 
+  const prevBg = stage.scene.background;
+  stage.scene.background = null;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.autoClear = false;
   renderer.setRenderTarget(rt);
@@ -527,6 +529,7 @@ export function renderFixtureShadowTile(fx, idx, origin, dir, halfAngleDeg) {
   stage.scene.overrideMaterial = shadowDepthMat;
   renderer.render(stage.scene, shadowCam);
   stage.scene.overrideMaterial = null;
+  stage.scene.background = prevBg;
   rt.scissorTest = false;
 
   fx.mesh3d.root.visible = prevVisible;
@@ -1513,6 +1516,10 @@ export function renderStage() {
   renderer.getClearColor(tmpClearColor);
   const prevAlpha = renderer.getClearAlpha();
   const prevTM = renderer.toneMapping;
+  const prevBg = scene.background;
+
+  // Prevent Three.js WebGLBackground.render() from forcing a color/depth clear on secondary passes
+  scene.background = null;
 
   // Pass 2: 24-bit RGBA8 linear depth pre-pass into volDepthRT (Layer 0 solid occluders only)
   renderer.toneMapping = THREE.NoToneMapping;
@@ -1561,7 +1568,8 @@ export function renderStage() {
     renderer.render(volCompositeScene, volCompositeCam);
   }
 
-  // Restore renderer state & camera layers
+  // Restore renderer state, scene background & camera layers
+  scene.background = prevBg;
   renderer.autoClear = true;
   renderer.setClearColor(tmpClearColor, prevAlpha);
   cam.layers.enable(0);
