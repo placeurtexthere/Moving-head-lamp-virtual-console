@@ -420,18 +420,23 @@ export function updateSimulation(dt) {
     m.headGroup.rotation.x = THREE.MathUtils.degToRad(-fx.tiltDeg);
     m.root.updateMatrixWorld(true);
 
-    // Internal 3D X-Ray Optics
-    m.internalColorWheel.rotation.z = (fx.colorWheelPos / 12) * Math.PI * 2;
-    m.internalGoboWheel.rotation.z = (fx.goboWheelPos / 7) * Math.PI * 2;
-    m.internalFocusLens.position.z = FIXTURE_INTERNAL_OPTICS.focusMinZ + (fx.focusDmx / 255) * FIXTURE_INTERNAL_OPTICS.focusTravelZ;
-    m.internalPrism.position.x = (1 - fx.prismPos) * FIXTURE_INTERNAL_OPTICS.prismParkedX;
-    m.internalPrism.rotation.z = fx.prismAngle;
+    // Internal 3D X-Ray Optics (skip transform updates when hidden at X-Ray = 0%)
+    const showInternal = Boolean(m.internalOpticsGroup && m.internalOpticsGroup.visible);
+    if (showInternal) {
+      m.internalColorWheel.rotation.z = (fx.colorWheelPos / 12) * Math.PI * 2;
+      m.internalGoboWheel.rotation.z = (fx.goboWheelPos / 7) * Math.PI * 2;
+      m.internalFocusLens.position.z = FIXTURE_INTERNAL_OPTICS.focusMinZ + (fx.focusDmx / 255) * FIXTURE_INTERNAL_OPTICS.focusTravelZ;
+      m.internalPrism.position.x = (1 - fx.prismPos) * FIXTURE_INTERNAL_OPTICS.prismParkedX;
+      m.internalPrism.rotation.z = fx.prismAngle;
+    }
 
     const brightness = (state.blackout || boDuringMove || fx.fault === 'LAEr' || fx.fault === 'HEAt')
       ? 0 : fx.dimmerVal * fx.lampIntensity;
     const effOut = brightness * fx.shutterOpenAmount;
-    m.internalShutterL.position.x = -FIXTURE_INTERNAL_OPTICS.shutterClosedX - fx.shutterOpenAmount * FIXTURE_INTERNAL_OPTICS.shutterTravelX;
-    m.internalShutterR.position.x =  FIXTURE_INTERNAL_OPTICS.shutterClosedX + fx.shutterOpenAmount * FIXTURE_INTERNAL_OPTICS.shutterTravelX;
+    if (showInternal) {
+      m.internalShutterL.position.x = -FIXTURE_INTERNAL_OPTICS.shutterClosedX - fx.shutterOpenAmount * FIXTURE_INTERNAL_OPTICS.shutterTravelX;
+      m.internalShutterR.position.x =  FIXTURE_INTERNAL_OPTICS.shutterClosedX + fx.shutterOpenAmount * FIXTURE_INTERNAL_OPTICS.shutterTravelX;
+    }
 
     // World-space lens position & forward optical axis (+Z of opticsGroup)
     m.lensMesh.getWorldPosition(tmpOrigin);

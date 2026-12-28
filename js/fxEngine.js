@@ -1,12 +1,12 @@
 /* ============================================================================
-   FX ENGINE (SHAPE GENERATOR): CIRCLE, FIGURE-8, WAVES, BALLYHOO, DIM & COLOR
+   FX ENGINE (SHAPE GENERATOR): GEOMETRIC, CONCERT, RANDOM, DIM & COLOR SHAPES
    Pure CPU math with zero per-frame allocations + Wings/Phase symmetry.
    ============================================================================ */
+import { FX_POS_SHAPES, FX_BEAM_SHAPES } from './config.js';
 import { state } from './state.js';
 import { scheduleSave } from './persistence.js';
 
-export const FX_POS_SHAPES = ['off', 'circle', 'figure8', 'panWave', 'tiltWave', 'ballyhoo'];
-export const FX_BEAM_SHAPES = ['off', 'dimWave', 'dimPulse', 'colorWave'];
+export { FX_POS_SHAPES, FX_BEAM_SHAPES };
 
 const POS_LABELS = {
   off: 'KI',
@@ -14,14 +14,24 @@ const POS_LABELS = {
   figure8: 'Nyolcas',
   panWave: 'Pan hullám',
   tiltWave: 'Tilt hullám',
-  ballyhoo: 'Ballyhoo'
+  ballyhoo: 'Ballyhoo',
+  square: 'Négyzet',
+  diamond: 'Gyémánt',
+  triangle: 'Háromszög',
+  spiral: 'Spirál',
+  flyout: 'Fly-Out',
+  random: 'Random'
 };
 
 const BEAM_LABELS = {
   off: 'KI',
   dimWave: 'Dimmer hullám',
   dimPulse: 'Dimmer pulzus',
-  colorWave: 'Szín hullám'
+  dimChase: 'Dimmer chase',
+  dimSaw: 'Fűrészfog',
+  dimRandom: 'Random fény',
+  colorWave: 'Szín hullám',
+  colorRandom: 'Random szín'
 };
 
 export const FX_PRESETS = {
@@ -44,27 +54,51 @@ export const FX_PRESETS = {
     enabled: true,
     posShape: 'ballyhoo', posSize: 55, posSpeed: 0.55, posPhase: 220, posWings: 2,
     beamShape: 'colorWave', beamSize: 70, beamSpeed: 0.45, beamPhase: 180, beamWings: 2
+  },
+  randomShow: {
+    enabled: true,
+    posShape: 'random', posSize: 55, posSpeed: 0.40, posPhase: 180, posWings: 1,
+    beamShape: 'dimRandom', beamSize: 85, beamSpeed: 0.75, beamPhase: 240, beamWings: 1
+  },
+  flyoutChase: {
+    enabled: true,
+    posShape: 'flyout', posSize: 55, posSpeed: 0.50, posPhase: 180, posWings: 2,
+    beamShape: 'dimSaw', beamSize: 90, beamSpeed: 0.50, beamPhase: 180, beamWings: 2
   }
 };
 
-const wingTmp = { phaseNorm: 0, panMirror: 1 };
+let randomSeedOffset = Math.floor(Math.random() * 10000);
+
+export function reseedFxRandom() {
+  randomSeedOffset = (randomSeedOffset + 137 + Math.floor(Math.random() * 900)) % 100000;
+}
+
+function hashSigned(a, b) {
+  const s = Math.sin(a * 127.1 + b * 311.7 + randomSeedOffset * 74.7) * 43758.5453123;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+const wingTmp = { phaseNorm: 0, panMirror: 1, seedIdx: 0 };
 
 export function computeWingFactor(idx, count, wings, out = wingTmp) {
   if (count <= 1) {
     out.phaseNorm = 0;
     out.panMirror = 1;
+    out.seedIdx = 0;
     return out;
   }
   const w = wings === 4 ? 4 : (wings === 2 ? 2 : 1);
   if (w === 1) {
     out.phaseNorm = idx / count;
     out.panMirror = 1;
+    out.seedIdx = idx;
     return out;
   }
   if (w === 2) {
     const half = (count - 1) * 0.5;
     out.phaseNorm = Math.abs(idx - half) / Math.max(0.5, half);
     out.panMirror = (idx >= count / 2) ? -1 : 1;
+    out.seedIdx = Math.min(idx, count - 1 - idx);
     return out;
   }
   // Wings === 4: split rig into two halves, mirror each half internally
@@ -75,15 +109,18 @@ export function computeWingFactor(idx, count, wings, out = wingTmp) {
   if (gLen <= 1) {
     out.phaseNorm = 0;
     out.panMirror = inFirstHalf ? 1 : -1;
+    out.seedIdx = 0;
     return out;
   }
   const subHalf = (gLen - 1) * 0.5;
   out.phaseNorm = Math.abs(gIdx - subHalf) / Math.max(0.5, subHalf);
   out.panMirror = (gIdx >= gLen / 2) ? -1 : 1;
+  out.seedIdx = Math.min(gIdx, gLen - 1 - gIdx);
   return out;
 }
 
 const DEG2RAD = Math.PI / 180;
+const TWO_PI = Math.PI * 2;
 
 export function computeFixtureFx(fxState, idx, count, posClockRad, beamClockRad, out) {
   const res = out || { dPanDeg: 0, dTiltDeg: 0, dimMult: 1, dColorSlots: 0, hasPos: false, hasBeam: false };
@@ -120,6 +157,69 @@ export function computeFixtureFx(fxState, idx, count, posClockRad, beamClockRad,
     } else if (pShape === 'ballyhoo') {
       res.dPanDeg = (Math.sin(phi) * 0.72 + Math.sin(phi * 1.618 + 1.1) * 0.28) * pAmp * pm;
       res.dTiltDeg = (Math.cos(phi * 1.31 + 0.4) * 0.65 + Math.sin(phi * 2.13) * 0.35) * pAmp * 0.6;
+    } else if (pShape === 'square') {
+      const u = (((phi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      const seg = Math.floor(u * 4);
+      const f = u * 4 - seg;
+      const e = f * f * (3 - 2 * f);
+      let sx = 0, sy = 0;
+      if (seg === 0) { sx = -1 + 2 * e; sy = -1; }
+      else if (seg === 1) { sx = 1; sy = -1 + 2 * e; }
+      else if (seg === 2) { sx = 1 - 2 * e; sy = 1; }
+      else { sx = -1; sy = 1 - 2 * e; }
+      res.dPanDeg = sx * pAmp * pm;
+      res.dTiltDeg = sy * pAmp * 0.65;
+    } else if (pShape === 'diamond') {
+      const u = (((phi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      const seg = Math.floor(u * 4);
+      const f = u * 4 - seg;
+      const e = f * f * (3 - 2 * f);
+      let dx = 0, dy = 0;
+      if (seg === 0) { dx = e; dy = 1 - e; }
+      else if (seg === 1) { dx = 1 - e; dy = -e; }
+      else if (seg === 2) { dx = -e; dy = -1 + e; }
+      else { dx = -1 + e; dy = e; }
+      res.dPanDeg = dx * pAmp * pm;
+      res.dTiltDeg = dy * pAmp * 0.70;
+    } else if (pShape === 'triangle') {
+      const u = (((phi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      const seg = Math.floor(u * 3);
+      const f = u * 3 - seg;
+      const e = f * f * (3 - 2 * f);
+      let tx = 0, ty = 0;
+      if (seg === 0) { tx = 0.95 * e; ty = 1.0 - 1.75 * e; }
+      else if (seg === 1) { tx = 0.95 - 1.90 * e; ty = -0.75; }
+      else { tx = -0.95 + 0.95 * e; ty = -0.75 + 1.75 * e; }
+      res.dPanDeg = tx * pAmp * pm;
+      res.dTiltDeg = ty * pAmp * 0.65;
+    } else if (pShape === 'spiral') {
+      const rad = 0.18 + 0.82 * (0.5 + 0.5 * Math.sin(phi * 0.25));
+      res.dPanDeg = Math.cos(phi) * pAmp * rad * pm;
+      res.dTiltDeg = Math.sin(phi) * pAmp * 0.65 * rad;
+    } else if (pShape === 'flyout') {
+      const u = (((phi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      let tiltN;
+      if (u < 0.72) {
+        const t = u / 0.72;
+        tiltN = -1 + 2 * (1 - (1 - t) * (1 - t));
+      } else {
+        const t = (u - 0.72) / 0.28;
+        tiltN = 1 - 2 * (t * t * (3 - 2 * t));
+      }
+      res.dTiltDeg = tiltN * pAmp * 0.75;
+      res.dPanDeg = Math.sin(u * Math.PI) * 0.35 * pAmp * pm;
+    } else if (pShape === 'random') {
+      const stepF = phi / Math.PI;
+      const s0 = Math.floor(stepF);
+      const f = stepF - s0;
+      const t = Math.max(0, Math.min(1, (f - 0.15) / 0.80));
+      const e = t * t * t * (t * (t * 6 - 15) + 10);
+      const rPan0 = hashSigned(s0, wf.seedIdx * 13 + 1);
+      const rPan1 = hashSigned(s0 + 1, wf.seedIdx * 13 + 1);
+      const rTilt0 = hashSigned(s0, wf.seedIdx * 13 + 7);
+      const rTilt1 = hashSigned(s0 + 1, wf.seedIdx * 13 + 7);
+      res.dPanDeg = (rPan0 + (rPan1 - rPan0) * e) * pAmp * pm;
+      res.dTiltDeg = (rTilt0 + (rTilt1 - rTilt0) * e) * pAmp * 0.65;
     } else {
       res.hasPos = false;
     }
@@ -140,8 +240,31 @@ export function computeFixtureFx(fxState, idx, count, posClockRad, beamClockRad,
       const raw = Math.max(0, Math.sin(bphi));
       const pulse = raw * raw * raw;
       res.dimMult = Math.max(0, Math.min(1, 1 - bDepth * (1 - pulse)));
+    } else if (bShape === 'dimChase') {
+      const bu = (((bphi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      let gate = 0;
+      if (bu < 0.05) gate = bu / 0.05;
+      else if (bu <= 0.30) gate = 1;
+      else if (bu < 0.35) gate = 1 - (bu - 0.30) / 0.05;
+      res.dimMult = Math.max(0, Math.min(1, 1 - bDepth * (1 - gate)));
+    } else if (bShape === 'dimSaw') {
+      const bu = (((bphi % TWO_PI) + TWO_PI) % TWO_PI) / TWO_PI;
+      const saw = Math.pow(1 - bu, 2.2);
+      res.dimMult = Math.max(0, Math.min(1, 1 - bDepth * (1 - saw)));
+    } else if (bShape === 'dimRandom') {
+      const stepF = bphi / (Math.PI * 0.5);
+      const s0 = Math.floor(stepF);
+      const f = stepF - s0;
+      const e = f * f * (3 - 2 * f);
+      const v0 = 0.5 + 0.5 * hashSigned(s0, wf.seedIdx * 19 + 41);
+      const v1 = 0.5 + 0.5 * hashSigned(s0 + 1, wf.seedIdx * 19 + 41);
+      const lvl = v0 + (v1 - v0) * e;
+      res.dimMult = Math.max(0, Math.min(1, 1 - bDepth * (1 - lvl)));
     } else if (bShape === 'colorWave') {
       res.dColorSlots = Math.sin(bphi) * (bDepth * 4.5);
+    } else if (bShape === 'colorRandom') {
+      const s0 = Math.floor(bphi / Math.PI);
+      res.dColorSlots = Math.round(hashSigned(s0, wf.seedIdx * 23 + 89) * (bDepth * 6));
     } else {
       res.hasBeam = false;
     }
@@ -230,6 +353,7 @@ export function bindFxUI() {
   document.querySelectorAll('[data-fx-pos]').forEach(btn => {
     btn.onclick = () => {
       state.fx.posShape = btn.dataset.fxPos;
+      if (state.fx.posShape === 'random') reseedFxRandom();
       if (state.fx.posShape !== 'off') state.fx.enabled = true;
       syncFxUIFromState();
       scheduleSave();
@@ -239,6 +363,7 @@ export function bindFxUI() {
   document.querySelectorAll('[data-fx-beam]').forEach(btn => {
     btn.onclick = () => {
       state.fx.beamShape = btn.dataset.fxBeam;
+      if (state.fx.beamShape === 'dimRandom' || state.fx.beamShape === 'colorRandom') reseedFxRandom();
       if (state.fx.beamShape !== 'off') state.fx.enabled = true;
       syncFxUIFromState();
       scheduleSave();
@@ -307,6 +432,7 @@ export function bindFxUI() {
     btn.onclick = () => {
       const preset = FX_PRESETS[btn.dataset.fxPreset];
       if (!preset) return;
+      if (btn.dataset.fxPreset === 'randomShow') reseedFxRandom();
       Object.assign(state.fx, preset);
       syncFxUIFromState();
       scheduleSave();

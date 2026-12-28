@@ -111,11 +111,15 @@ export function applyAtmosphereSettings() {
   stage.particleSystem.material.size = 0.18 + e.haze * 0.14;
 
   const xr = e.xray / 100;
+  const showInternal = xr > 0.01;
   if (stage.sharedHousingMat) {
-    stage.sharedHousingMat.transparent = xr > 0.01;
+    stage.sharedHousingMat.transparent = showInternal;
     stage.sharedHousingMat.opacity = 1 - xr;
-    stage.sharedHousingMat.depthWrite = xr <= 0.01;
+    stage.sharedHousingMat.depthWrite = !showInternal;
   }
+  stage.fixtureMeshes.forEach(m => {
+    if (m.internalOpticsGroup) m.internalOpticsGroup.visible = showInternal;
+  });
 }
 
 export function makeDraggable(winId, hdrId) {

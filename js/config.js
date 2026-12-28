@@ -60,16 +60,25 @@ export const cues = DEFAULT_CUES.map(c => ({
   fixturesDmx: null
 }));
 
+export const FX_POS_SHAPES = [
+  'off', 'circle', 'figure8', 'panWave', 'tiltWave', 'ballyhoo',
+  'square', 'diamond', 'triangle', 'spiral', 'flyout', 'random'
+];
+
+export const FX_BEAM_SHAPES = [
+  'off', 'dimWave', 'dimPulse', 'dimChase', 'dimSaw', 'dimRandom', 'colorWave', 'colorRandom'
+];
+
 export const DEFAULT_FX_CONFIG = {
   enabled: true,
-  posShape: 'off',       // 'off' | 'circle' | 'figure8' | 'panWave' | 'tiltWave' | 'ballyhoo'
+  posShape: 'off',       // FX_POS_SHAPES
   posSize: 36,           // fok (0..90)
   posSpeed: 0.45,        // Hz (0.05..2.5)
   posPhase: 180,         // fázis-szétosztás a lámpák között fokban (0..360)
   posWings: 1,           // 1 | 2 | 4 szimmetria
   posBpmSync: false,     // BPM szinkron state.chaseBpm-hez
 
-  beamShape: 'off',      // 'off' | 'dimWave' | 'dimPulse' | 'colorWave'
+  beamShape: 'off',      // FX_BEAM_SHAPES
   beamSize: 75,          // % mélység (0..100)
   beamSpeed: 0.65,       // Hz (0.05..3.0)
   beamPhase: 180,        // fok (0..360)

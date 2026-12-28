@@ -2,7 +2,7 @@
    FULL SETTINGS PERSISTENCE (localStorage AUTO-SAVE & RESTORE)
    Saves simulation physics, environment, DMX state, cues, EZND21 & UI layout.
    ============================================================================ */
-import { DEFAULT_SIM_CONFIG, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG, DEFAULT_LIVE_IO_CONFIG, AUDIO_BAND_EFFECTS, MAX_FIXTURES, cues } from './config.js';
+import { DEFAULT_SIM_CONFIG, DEFAULT_RIG_CONFIG, DEFAULT_FX_CONFIG, FX_POS_SHAPES, FX_BEAM_SHAPES, DEFAULT_LIVE_IO_CONFIG, AUDIO_BAND_EFFECTS, MAX_FIXTURES, cues } from './config.js';
 import { state, fixtures, ensureFixtureStates, getActiveFixture, getDmxByRoleFor, syncStateFromActiveFixture } from './state.js';
 import { installedGobos, setInstalledGobos, persistInstalledGobos, GOBO_BY_ID } from './gobos.js';
 
@@ -163,9 +163,6 @@ function mergeNumericFields(target, source, defaults) {
   }
 }
 
-const VALID_FX_POS = ['off', 'circle', 'figure8', 'panWave', 'tiltWave', 'ballyhoo'];
-const VALID_FX_BEAM = ['off', 'dimWave', 'dimPulse', 'colorWave'];
-
 function applySettingsData(data) {
   if (!data || typeof data !== 'object') return false;
 
@@ -180,8 +177,8 @@ function applySettingsData(data) {
   }
   if (data.fx && typeof data.fx === 'object') {
     mergeNumericFields(state.fx, data.fx, DEFAULT_FX_CONFIG);
-    if (!VALID_FX_POS.includes(state.fx.posShape)) state.fx.posShape = 'off';
-    if (!VALID_FX_BEAM.includes(state.fx.beamShape)) state.fx.beamShape = 'off';
+    if (!FX_POS_SHAPES.includes(state.fx.posShape)) state.fx.posShape = 'off';
+    if (!FX_BEAM_SHAPES.includes(state.fx.beamShape)) state.fx.beamShape = 'off';
     state.fx.posSize = Math.max(0, Math.min(90, Number(state.fx.posSize) || 0));
     state.fx.posSpeed = Math.max(0.05, Math.min(2.5, Number(state.fx.posSpeed) || 0.45));
     state.fx.posPhase = Math.max(0, Math.min(360, Number(state.fx.posPhase) || 0));
@@ -460,10 +457,10 @@ function validateShowPayload(data) {
   if ('fx' in data && data.fx !== undefined) {
     if (!isPlainObj(data.fx)) return 'Hibás "fx" szekció (objektum szükséges).';
     const f = data.fx;
-    if (f.posShape !== undefined && !VALID_FX_POS.includes(f.posShape)) {
+    if (f.posShape !== undefined && !FX_POS_SHAPES.includes(f.posShape)) {
       return `Hibás "fx.posShape" alakzat: "${String(f.posShape)}".`;
     }
-    if (f.beamShape !== undefined && !VALID_FX_BEAM.includes(f.beamShape)) {
+    if (f.beamShape !== undefined && !FX_BEAM_SHAPES.includes(f.beamShape)) {
       return `Hibás "fx.beamShape" alakzat: "${String(f.beamShape)}".`;
     }
     if (f.posWings !== undefined && ![1, 2, 4].includes(f.posWings)) {

@@ -514,13 +514,19 @@
             <span class="text-xs font-semibold text-[#ff9a3c]">Pozíció FX (Shape Generator)</span>
             <button id="btn-fx-bpm-sync" class="pill-btn text-[10px]">BPM Sync: KI</button>
           </div>
-          <div class="grid grid-cols-3 gap-1 mb-2">
+          <div class="grid grid-cols-4 gap-1 mb-2">
             <button data-fx-pos="off" class="pill-btn py-1 active">KI</button>
             <button data-fx-pos="circle" class="pill-btn py-1">Kör</button>
             <button data-fx-pos="figure8" class="pill-btn py-1">Nyolcas</button>
             <button data-fx-pos="panWave" class="pill-btn py-1">Pan hullám</button>
             <button data-fx-pos="tiltWave" class="pill-btn py-1">Tilt hullám</button>
             <button data-fx-pos="ballyhoo" class="pill-btn py-1">Ballyhoo</button>
+            <button data-fx-pos="square" class="pill-btn py-1">Négyzet</button>
+            <button data-fx-pos="diamond" class="pill-btn py-1">Gyémánt</button>
+            <button data-fx-pos="triangle" class="pill-btn py-1">Háromszög</button>
+            <button data-fx-pos="spiral" class="pill-btn py-1">Spirál</button>
+            <button data-fx-pos="flyout" class="pill-btn py-1">Fly-Out</button>
+            <button data-fx-pos="random" class="pill-btn py-1">🎲 Random</button>
           </div>
           <div class="space-y-1.5 text-[11px]">
             <div class="flex items-center gap-2">
@@ -554,11 +560,15 @@
       <div class="bg-[#181b22] border border-[#2a2f3a] rounded-lg p-2.5 flex flex-col justify-between gap-2">
         <div>
           <div class="text-xs font-semibold text-[#00d2ff] mb-1.5">Fényerő & Szín FX</div>
-          <div class="grid grid-cols-2 gap-1 mb-2">
+          <div class="grid grid-cols-4 gap-1 mb-2">
             <button data-fx-beam="off" class="pill-btn py-1 cyan-active">KI</button>
-            <button data-fx-beam="dimWave" class="pill-btn py-1">Dimmer hullám</button>
-            <button data-fx-beam="dimPulse" class="pill-btn py-1">Dimmer pulzus</button>
+            <button data-fx-beam="dimWave" class="pill-btn py-1">Dim hullám</button>
+            <button data-fx-beam="dimPulse" class="pill-btn py-1">Dim pulzus</button>
+            <button data-fx-beam="dimChase" class="pill-btn py-1">Dim chase</button>
+            <button data-fx-beam="dimSaw" class="pill-btn py-1">Fűrészfog</button>
+            <button data-fx-beam="dimRandom" class="pill-btn py-1">🎲 Rand fény</button>
             <button data-fx-beam="colorWave" class="pill-btn py-1">Szín hullám</button>
+            <button data-fx-beam="colorRandom" class="pill-btn py-1">🎲 Rand szín</button>
           </div>
           <div class="space-y-1.5 text-[11px]">
             <div class="flex items-center gap-2">
@@ -597,10 +607,12 @@
             <button id="btn-fx-stop" class="px-2.5 py-1.5 rounded text-xs font-bold bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-300">⏹ FX STOP</button>
           </div>
           <div class="grid grid-cols-2 gap-1.5 pt-1">
-            <button data-fx-preset="clubCircle" class="pill-btn py-1.5 text-left px-2">🌀 Klub Kör</button>
-            <button data-fx-preset="symEight" class="pill-btn py-1.5 text-left px-2">∞ Szimm. Nyolcas</button>
-            <button data-fx-preset="dimWave" class="pill-btn py-1.5 text-left px-2">〰 Hullámzó Dimmer</button>
-            <button data-fx-preset="ballyhooShow" class="pill-btn py-1.5 text-left px-2">✨ Ballyhoo</button>
+            <button data-fx-preset="clubCircle" class="pill-btn py-1 text-left px-2">🌀 Klub Kör</button>
+            <button data-fx-preset="symEight" class="pill-btn py-1 text-left px-2">∞ Szimm. Nyolcas</button>
+            <button data-fx-preset="dimWave" class="pill-btn py-1 text-left px-2">〰 Hullámzó Dimmer</button>
+            <button data-fx-preset="ballyhooShow" class="pill-btn py-1 text-left px-2">✨ Ballyhoo</button>
+            <button data-fx-preset="randomShow" class="pill-btn py-1 text-left px-2">🎲 Random Show</button>
+            <button data-fx-preset="flyoutChase" class="pill-btn py-1 text-left px-2">🚀 Fly-Out Chase</button>
           </div>
         </div>
         <div class="space-y-1.5">

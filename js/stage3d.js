@@ -124,6 +124,7 @@ const goboMiniTextures = [];
 let volRT = null;
 let volDepthRT = null;
 let volDepthMat = null;
+let lastVolDepthKey = '';
 let volCompositeScene = null;
 let volCompositeCam = null;
 let volCompositeMat = null;
@@ -283,6 +284,7 @@ function resizeVolumetricBuffers(cssW, cssH) {
     });
     volDepthRT.texture.colorSpace = THREE.NoColorSpace;
     volDepthRT.texture.generateMipmaps = false;
+    lastVolDepthKey = '';
   }
 
   if (!volRT) {
@@ -561,7 +563,7 @@ export function enhanceMaterialWithProjectors(mat) {
   const useSoftPcf = slotCap <= 4;
   if (!useUniformArrays) activeUsingProjDataTex = true;
 
-  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v5_' + (useUniformArrays ? 'u' : 't') + slotCap + (useSoftPcf ? '_pcf5' : '_pcf1');
+  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v6_' + (useUniformArrays ? 'u' : 't') + slotCap + (useSoftPcf ? '_pcf5' : '_pcf1');
   mat.onBeforeCompile = shader => {
     shader.uniforms.uOpticalAtlas = projectorUniforms.uOpticalAtlas;
     shader.uniforms.uShadowAtlas  = projectorUniforms.uShadowAtlas;
@@ -605,6 +607,10 @@ vec4 mh660FetchProj(int row, int col) {
       ? `    float _pInt = uProjParams[i].x;
     if ( _pInt <= 0.001 ) continue;
 
+    vec3 _toL = uProjPos[i] - vProjWorldPos;
+    float _rawNdotL = dot( _pN, _toL );
+    if ( _rawNdotL <= 0.0 ) continue;
+
     vec4 _pLocal = uProjInvMat[i] * vec4( vProjWorldPos, 1.0 );
     float _pz = _pLocal.z;
     if ( _pz <= 0.05 || _pz > uProjCone[i].y ) continue;
@@ -613,10 +619,9 @@ vec4 mh660FetchProj(int row, int col) {
     vec2 _localUv = ( _pLocal.xy / ( 2.0 * _rAtZ ) ) + 0.5;
     if ( _localUv.x < 0.0 || _localUv.x > 1.0 || _localUv.y < 0.0 || _localUv.y > 1.0 ) continue;
 
-    vec3 _toL = uProjPos[i] - vProjWorldPos;
     float _dist2 = dot( _toL, _toL );
     float _dist = sqrt( max( _dist2, 1e-4 ) );
-    float _ndotl = max( 0.0, dot( _pN, _toL / _dist ) );
+    float _ndotl = _rawNdotL / _dist;
     if ( _ndotl <= 0.001 ) continue;
 
     float _shadow = 1.0;
@@ -642,6 +647,10 @@ vec4 mh660FetchProj(int row, int col) {
     float _pInt = _posInt.w;
     if ( _pInt <= 0.001 ) continue;
 
+    vec3 _toL = _posInt.xyz - vProjWorldPos;
+    float _rawNdotL = dot( _pN, _toL );
+    if ( _rawNdotL <= 0.0 ) continue;
+
     vec4 _tileTan = mh660FetchProj( i, 9 );
     vec4 _maxDistV = mh660FetchProj( i, 10 );
     mat4 _invM = mat4(
@@ -659,10 +668,9 @@ vec4 mh660FetchProj(int row, int col) {
     vec2 _localUv = ( _pLocal.xy / ( 2.0 * _rAtZ ) ) + 0.5;
     if ( _localUv.x < 0.0 || _localUv.x > 1.0 || _localUv.y < 0.0 || _localUv.y > 1.0 ) continue;
 
-    vec3 _toL = _posInt.xyz - vProjWorldPos;
     float _dist2 = dot( _toL, _toL );
     float _dist = sqrt( max( _dist2, 1e-4 ) );
-    float _ndotl = max( 0.0, dot( _pN, _toL / _dist ) );
+    float _ndotl = _rawNdotL / _dist;
     if ( _ndotl <= 0.001 ) continue;
 
     float _shadow = 1.0;
@@ -963,18 +971,62 @@ function createVolumetricBeamMaterial(tile) {
         tEnd = min(tEnd, sceneRayDist);
         if (tEnd <= tStart + 0.001) discard;
 
-        int steps = clamp(uSteps, 12, 40);
-        float dt = (tEnd - tStart) / float(steps);
-        vec3 accum = vec3(0.0);
-
         float invREnd = 1.0 / rEnd;
         float invBeamLen = 1.0 / uBeamLength;
+        vec3 wpOrigin = (uModelMat * vec4(ro.x * invREnd, ro.y * invREnd, ro.z * invBeamLen, 1.0)).xyz;
+        vec3 wpDir = (uModelMat * vec4(rd.x * invREnd, rd.y * invREnd, rd.z * invBeamLen, 0.0)).xyz;
+
+        if (uClipRoom > 0.5) {
+          vec3 bMin = vec3(-uRoomHalfW, 0.0, -uRoomHalfD);
+          vec3 bMax = vec3( uRoomHalfW, uRoomH, uRoomHalfD);
+          float aabbNear = tStart;
+          float aabbFar = tEnd;
+          if (abs(wpDir.x) > 1e-6) {
+            float inv = 1.0 / wpDir.x;
+            float t0 = (bMin.x - wpOrigin.x) * inv;
+            float t1 = (bMax.x - wpOrigin.x) * inv;
+            aabbNear = max(aabbNear, min(t0, t1));
+            aabbFar  = min(aabbFar,  max(t0, t1));
+          } else if (wpOrigin.x < bMin.x || wpOrigin.x > bMax.x) {
+            discard;
+          }
+          if (abs(wpDir.y) > 1e-6) {
+            float inv = 1.0 / wpDir.y;
+            float t0 = (bMin.y - wpOrigin.y) * inv;
+            float t1 = (bMax.y - wpOrigin.y) * inv;
+            aabbNear = max(aabbNear, min(t0, t1));
+            aabbFar  = min(aabbFar,  max(t0, t1));
+          } else if (wpOrigin.y < bMin.y || wpOrigin.y > bMax.y) {
+            discard;
+          }
+          if (abs(wpDir.z) > 1e-6) {
+            float inv = 1.0 / wpDir.z;
+            float t0 = (bMin.z - wpOrigin.z) * inv;
+            float t1 = (bMax.z - wpOrigin.z) * inv;
+            aabbNear = max(aabbNear, min(t0, t1));
+            aabbFar  = min(aabbFar,  max(t0, t1));
+          } else if (wpOrigin.z < bMin.z || wpOrigin.z > bMax.z) {
+            discard;
+          }
+          tStart = aabbNear;
+          tEnd = aabbFar;
+          if (tEnd <= tStart + 0.001) discard;
+        }
+
+        int maxSteps = clamp(uSteps, 12, 40);
+        float rayLen = tEnd - tStart;
+        int steps = clamp(int(ceil(rayLen * 5.0)), 6, maxSteps);
+        float dt = rayLen / float(steps);
+        vec3 accum = vec3(0.0);
+
         float jitter = uJitter > 0.5 ? (0.25 + 0.5 * ign(gl_FragCoord.xy)) : 0.5;
         float tCur = tStart + jitter * dt;
         vec3 p = ro + rd * tCur;
         vec3 pStep = rd * dt;
-        vec3 wp = (uModelMat * vec4(p.x * invREnd, p.y * invREnd, p.z * invBeamLen, 1.0)).xyz;
-        vec3 wpStep = (uModelMat * vec4(pStep.x * invREnd, pStep.y * invREnd, pStep.z * invBeamLen, 0.0)).xyz;
+        vec3 wp = wpOrigin + wpDir * tCur;
+        vec3 wpStep = wpDir * dt;
+        vec4 sp = uShadowsOn > 0.5 ? (uShadowMat * vec4(wp, 1.0)) : vec4(0.0);
+        vec4 spStep = uShadowsOn > 0.5 ? (uShadowMat * vec4(wpStep, 0.0)) : vec4(0.0);
 
         for (int i = 0; i < 40; i++) {
           if (i >= steps) break;
@@ -983,41 +1035,35 @@ function createVolumetricBeamMaterial(tile) {
             float rAtZ = uR0 + p.z * uTanHalfAngle;
             float r2 = dot(p.xy, p.xy);
             if (r2 <= rAtZ * rAtZ) {
-              bool insideRoom = (uClipRoom <= 0.5) ||
-                (wp.y >= 0.0 && wp.y <= uRoomH && abs(wp.x) <= uRoomHalfW && abs(wp.z) <= uRoomHalfD);
-              if (insideRoom) {
-                float shadowVis = 1.0;
-                if (uShadowsOn > 0.5) {
-                  vec4 sp = uShadowMat * vec4(wp, 1.0);
-                  if (sp.w > 0.12) {
-                    vec2 sUv = (sp.xy / sp.w) * 0.5 + 0.5;
-                    if (sUv.x > 0.004 && sUv.x < 0.996 && sUv.y > 0.004 && sUv.y < 0.996) {
-                      vec3 sEnc = texture2D(uShadowAtlas, (uAtlasTile.xy + sUv) * uAtlasTile.z).rgb;
-                      float sNorm = sEnc.r + sEnc.g / 255.0 + sEnc.b / 65025.0;
-                      if (sNorm < 0.995) {
-                        float blockerZ = sNorm * ${SHADOW_FAR.toFixed(1)};
-                        shadowVis = 1.0 - smoothstep(blockerZ - 0.03, blockerZ + 0.06, sp.w);
-                      }
-                    }
+              float shadowVis = 1.0;
+              if (uShadowsOn > 0.5 && sp.w > 0.12) {
+                vec2 sUv = (sp.xy / sp.w) * 0.5 + 0.5;
+                if (sUv.x > 0.004 && sUv.x < 0.996 && sUv.y > 0.004 && sUv.y < 0.996) {
+                  vec3 sEnc = texture2D(uShadowAtlas, (uAtlasTile.xy + sUv) * uAtlasTile.z).rgb;
+                  float sNorm = sEnc.r + sEnc.g / 255.0 + sEnc.b / 65025.0;
+                  if (sNorm < 0.995) {
+                    float blockerZ = sNorm * ${SHADOW_FAR.toFixed(1)};
+                    shadowVis = 1.0 - smoothstep(blockerZ - 0.03, blockerZ + 0.06, sp.w);
                   }
                 }
-                if (shadowVis > 0.001) {
-                  float radial = sqrt(r2) / rAtZ;
-                  vec2 localUv = (p.xy / (2.0 * rAtZ)) + 0.5;
-                  localUv.y = 1.0 - localUv.y;
-                  vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
-                  vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
-                  float edgeSoft = 1.0 - smoothstep(0.86, 1.0, radial);
-                  float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
-                  float depthFade = smoothstep(0.0, 0.14, sceneRayDist - tCur);
-                  accum += sampleCol * atten * edgeSoft * zMask * depthFade * shadowVis * hazeWisp(wp) * dt;
-                }
+              }
+              if (shadowVis > 0.001) {
+                float radial = sqrt(r2) / rAtZ;
+                vec2 localUv = (p.xy / (2.0 * rAtZ)) + 0.5;
+                localUv.y = 1.0 - localUv.y;
+                vec2 atlasUv = (uAtlasTile.xy + clamp(localUv, 0.002, 0.998)) * uAtlasTile.z;
+                vec3 sampleCol = texture2D(uOpticalMap, atlasUv).rgb;
+                float edgeSoft = 1.0 - smoothstep(0.86, 1.0, radial);
+                float atten = 1.0 / (1.0 + 0.055 * p.z * p.z);
+                float depthFade = smoothstep(0.0, 0.14, sceneRayDist - tCur);
+                accum += sampleCol * atten * edgeSoft * zMask * depthFade * shadowVis * hazeWisp(wp) * dt;
               }
             }
           }
           tCur += dt;
           p += pStep;
           wp += wpStep;
+          sp += spStep;
         }
 
         vec3 scattered = accum * uHaze * 1.15;
@@ -1091,15 +1137,19 @@ function buildMH660Instance(idx) {
   lensMesh.position.z = 0.164;
   opticsGroup.add(lensMesh);
 
-  // Shared Internal Double-Sided 3D Optics
+  // Shared Internal Double-Sided 3D Optics (hidden when X-Ray = 0% to save draw calls)
+  const internalOpticsGroup = new THREE.Group();
+  internalOpticsGroup.visible = state.env.xray > 0.01;
+  opticsGroup.add(internalOpticsGroup);
+
   const reflector = new THREE.Mesh(G.reflector, M.reflectorMat);
   reflector.rotation.x = Math.PI / 2;
   reflector.position.z = -0.118;
-  opticsGroup.add(reflector);
+  internalOpticsGroup.add(reflector);
 
   const internalBulb = new THREE.Mesh(G.bulb, M.bulbMat);
   internalBulb.position.z = -0.110;
-  opticsGroup.add(internalBulb);
+  internalOpticsGroup.add(internalBulb);
 
   const internalColorWheel = new THREE.Group();
   internalColorWheel.position.set(0.032, 0, -0.048);
@@ -1113,7 +1163,7 @@ function buildMH660Instance(idx) {
     f.position.set(Math.cos(a) * 0.039, Math.sin(a) * 0.039, 0);
     internalColorWheel.add(f);
   });
-  opticsGroup.add(internalColorWheel);
+  internalOpticsGroup.add(internalColorWheel);
 
   const internalGoboWheel = new THREE.Group();
   internalGoboWheel.position.set(-0.032, 0, 0.006);
@@ -1127,23 +1177,23 @@ function buildMH660Instance(idx) {
     gd.position.set(Math.cos(a) * 0.036, Math.sin(a) * 0.036, 0);
     internalGoboWheel.add(gd);
   }
-  opticsGroup.add(internalGoboWheel);
+  internalOpticsGroup.add(internalGoboWheel);
 
   const internalShutterL = new THREE.Mesh(G.blade, M.bladeMat);
   internalShutterL.position.set(-(FIXTURE_INTERNAL_OPTICS.shutterClosedX + FIXTURE_INTERNAL_OPTICS.shutterTravelX), 0, 0.046);
   const internalShutterR = new THREE.Mesh(G.blade, M.bladeMat);
   internalShutterR.position.set( (FIXTURE_INTERNAL_OPTICS.shutterClosedX + FIXTURE_INTERNAL_OPTICS.shutterTravelX), 0, 0.046);
-  opticsGroup.add(internalShutterL, internalShutterR);
+  internalOpticsGroup.add(internalShutterL, internalShutterR);
 
   const internalFocusLens = new THREE.Mesh(G.focusLens, M.focusLensMat);
   internalFocusLens.rotation.x = Math.PI / 2;
   internalFocusLens.position.z = FIXTURE_INTERNAL_OPTICS.focusMinZ + FIXTURE_INTERNAL_OPTICS.focusTravelZ * 0.5;
-  opticsGroup.add(internalFocusLens);
+  internalOpticsGroup.add(internalFocusLens);
 
   const internalPrism = new THREE.Mesh(G.prism, M.prismMat);
   internalPrism.rotation.x = Math.PI / 2;
   internalPrism.position.set(FIXTURE_INTERNAL_OPTICS.prismParkedX, 0, 0.115);
-  opticsGroup.add(internalPrism);
+  internalOpticsGroup.add(internalPrism);
 
   // Per-fixture unique volumetric beam shader material (samples its tile in uOpticalAtlas)
   const tile = getAtlasTile(idx);
@@ -1185,6 +1235,7 @@ function buildMH660Instance(idx) {
   return {
     root, yokeGroup, headGroup, opticsGroup,
     headShell, lensMesh, lensMat,
+    internalOpticsGroup,
     internalColorWheel, internalGoboWheel, internalPrism,
     internalFocusLens, internalShutterL, internalShutterR, internalBulb,
     beamMesh, beamMat, glareSprite, glareMat, helperGroup,
@@ -1195,6 +1246,7 @@ function buildMH660Instance(idx) {
 
 export function rebuildFixtures() {
   if (!stage.fixturesGroup || !sharedFixtureAssets) return;
+  lastVolDepthKey = '';
 
   // Dispose ONLY per-fixture unique materials/geometries (shared assets stay pooled!)
   stage.fixtureMeshes.forEach(m => {
@@ -1353,6 +1405,7 @@ export function rebuildRoomAndProps() {
   [stage.roomGroup, stage.trussGroup, stage.djGroup, stage.humanGroup].forEach(disposeGroupChildren);
   stage.stageSurfaces = [];
   stage.roomVersion++;
+  lastVolDepthKey = '';
 
   const floorMat = enhanceMaterialWithProjectors(
     new THREE.MeshStandardMaterial({ color: 0x2e323d, roughness: e.floorRough, metalness: 0.15 })
@@ -1605,19 +1658,28 @@ export function renderStage() {
 
   // Prevent Three.js WebGLBackground.render() from forcing a color/depth clear on secondary passes
   scene.background = null;
-
-  // Pass 2: 24-bit RGBA8 linear depth pre-pass into volDepthRT (Layer 0 solid occluders only)
-  renderer.toneMapping = THREE.NoToneMapping;
-  volDepthMat.uniforms.uCamFar.value = cam.far;
-  renderer.setRenderTarget(volDepthRT);
-  renderer.setClearColor(0xffffff, 1);
-  renderer.clear(true, true, false);
-  scene.overrideMaterial = volDepthMat;
-  cam.layers.set(0);
   renderer.autoClear = false;
-  renderer.render(scene, cam);
-  scene.overrideMaterial = null;
-  renderer.toneMapping = prevTM;
+
+  // Pass 2: 24-bit RGBA8 linear depth pre-pass into volDepthRT (Layer 0 solid occluders only, dirty-flag cached)
+  const ce = cam.matrixWorldInverse.elements;
+  let volDepthKey = `${stage.roomVersion}|${volDepthRT.width}x${volDepthRT.height}|${Math.round(cam.fov * 10)}|${Math.round(cam.far * 10)}|${Math.round(ce[0] * 1000)},${Math.round(ce[1] * 1000)},${Math.round(ce[2] * 1000)},${Math.round(ce[4] * 1000)},${Math.round(ce[5] * 1000)},${Math.round(ce[6] * 1000)},${Math.round(ce[8] * 1000)},${Math.round(ce[9] * 1000)},${Math.round(ce[10] * 1000)},${Math.round(ce[12] * 1000)},${Math.round(ce[13] * 1000)},${Math.round(ce[14] * 1000)}`;
+  for (let i = 0; i < fixtures.length; i++) {
+    const fx = fixtures[i];
+    volDepthKey += `|${Math.round(fx.panDeg * 10)},${Math.round(fx.tiltDeg * 10)}`;
+  }
+  if (volDepthKey !== lastVolDepthKey) {
+    lastVolDepthKey = volDepthKey;
+    renderer.toneMapping = THREE.NoToneMapping;
+    volDepthMat.uniforms.uCamFar.value = cam.far;
+    renderer.setRenderTarget(volDepthRT);
+    renderer.setClearColor(0xffffff, 1);
+    renderer.clear(true, true, false);
+    scene.overrideMaterial = volDepthMat;
+    cam.layers.set(0);
+    renderer.render(scene, cam);
+    scene.overrideMaterial = null;
+    renderer.toneMapping = prevTM;
+  }
 
   // Bind exact linear depth texture & viewport dimensions onto every visible beam shader
   const vpW = useTurbo ? volDepthRT.width : fullW;
@@ -1638,7 +1700,6 @@ export function renderStage() {
   if (!useTurbo) {
     // Full-res direct additive blend onto main canvas (zero upsample blur)
     renderer.setRenderTarget(null);
-    renderer.autoClear = false;
     renderer.render(scene, cam);
   } else {
     // 0.65x turbo volumetric buffer + 5-tap tent composite
