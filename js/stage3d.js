@@ -51,8 +51,15 @@ projDataTex.flipY = false;
 projDataTex.colorSpace = THREE.NoColorSpace;
 projDataTex.needsUpdate = true;
 
+let gpuMaxFragUniformVecs = 1024;
+let activeUsingProjDataTex = false;
+
+function getEffectivePixelRatio() {
+  return state.sim.retinaDpr !== false ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+}
+
 export function updateProjectorData(idx, invMat, pos, intensity, tileCol, tileRow, invGrid, tanA, maxDist = 45.0) {
-  if (idx < 0 || idx >= MAX_FIXTURES) return;
+  if (!activeUsingProjDataTex || idx < 0 || idx >= MAX_FIXTURES) return;
   const base = idx * 64;
   if (invMat && invMat.elements) {
     const e = invMat.elements;
@@ -74,7 +81,7 @@ export function updateProjectorData(idx, invMat, pos, intensity, tileCol, tileRo
 }
 
 export function clearProjectorData(idx) {
-  if (idx < 0 || idx >= MAX_FIXTURES) return;
+  if (!activeUsingProjDataTex || idx < 0 || idx >= MAX_FIXTURES) return;
   projDataArray[idx * 64 + 35] = 0;
   projDataTex.needsUpdate = true;
 }
@@ -246,7 +253,7 @@ function createGlareTexture() {
 function resizeVolumetricBuffers(cssW, cssH) {
   lastCssW = Math.max(1, cssW || lastCssW);
   lastCssH = Math.max(1, cssH || lastCssH);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = getEffectivePixelRatio();
   let fullW = Math.max(2, Math.floor(lastCssW * dpr));
   let fullH = Math.max(2, Math.floor(lastCssH * dpr));
   if (stage.renderer && typeof stage.renderer.getDrawingBufferSize === 'function') {
@@ -484,10 +491,12 @@ export function renderFixtureShadowTile(fx, idx, origin, dir, halfAngleDeg) {
     shadowCam.projectionMatrix,
     shadowCam.matrixWorldInverse
   );
-  const shElems = projectorUniforms.uShadowMat.value[idx].elements;
-  const shBase = idx * 64 + 16;
-  for (let k = 0; k < 16; k++) projDataArray[shBase + k] = shElems[k];
-  projDataTex.needsUpdate = true;
+  if (activeUsingProjDataTex) {
+    const shElems = projectorUniforms.uShadowMat.value[idx].elements;
+    const shBase = idx * 64 + 16;
+    for (let k = 0; k < 16; k++) projDataArray[shBase + k] = shElems[k];
+    projDataTex.needsUpdate = true;
+  }
   if (fx.mesh3d.beamMat && fx.mesh3d.beamMat.uniforms.uShadowMat) {
     fx.mesh3d.beamMat.uniforms.uShadowMat.value.copy(projectorUniforms.uShadowMat.value[idx]);
   }
@@ -541,75 +550,95 @@ export function renderFixtureShadowTile(fx, idx, origin, dir, halfAngleDeg) {
 }
 
 /**
- * Injects the Unified 1-Sampler GPU Optical Atlas Projector + 1-Sampler Shadow Atlas
- * (5-tap PCF soft shadows) into any MeshStandardMaterial using a 16x16 RGBA32F DataTexture.
- * Uses ZERO uniform arrays so it stays well within WebGL2 fragment uniform limits on all GPUs.
+ * Injects the Unified 1-Sampler GPU Optical Atlas Projector + 1-Sampler Shadow Atlas.
+ * - Uses fast hardware uniform arrays on modern GPUs (0 RGBA32F DataTexture fetches!).
+ * - Falls back automatically to 16x16 RGBA32F DataTexture on low uniform-limit mobile/older GPUs.
+ * - Adaptive shadow filter: 5-tap PCF for 1-4 lamps, fast 1-tap lookup for 5-16 lamps.
  */
 export function enhanceMaterialWithProjectors(mat) {
   const slotCap = state.rig.count <= 1 ? 1 : (state.rig.count <= 4 ? 4 : MAX_FIXTURES);
-  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v4_' + slotCap;
+  const useUniformArrays = gpuMaxFragUniformVecs >= (slotCap * 11 + 80);
+  const useSoftPcf = slotCap <= 4;
+  if (!useUniformArrays) activeUsingProjDataTex = true;
+
+  mat.customProgramCacheKey = () => 'mh660_atlas_proj_v5_' + (useUniformArrays ? 'u' : 't') + slotCap + (useSoftPcf ? '_pcf5' : '_pcf1');
   mat.onBeforeCompile = shader => {
     shader.uniforms.uOpticalAtlas = projectorUniforms.uOpticalAtlas;
     shader.uniforms.uShadowAtlas  = projectorUniforms.uShadowAtlas;
-    shader.uniforms.uProjData     = projectorUniforms.uProjData;
     shader.uniforms.uProjCount    = projectorUniforms.uProjCount;
     shader.uniforms.uShadowTexel  = projectorUniforms.uShadowTexel;
     shader.uniforms.uShadowsOn    = projectorUniforms.uShadowsOn;
 
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying vec3 vProjWorldPos;
-varying vec3 vProjWorldNormal;`
-      )
-      .replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>
-vec4 _projWp = vec4( transformed, 1.0 );
-#ifdef USE_INSTANCING
-  _projWp = instanceMatrix * _projWp;
-#endif
-_projWp = modelMatrix * _projWp;
-vProjWorldPos = _projWp.xyz;
-vProjWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
-      );
+    if (useUniformArrays) {
+      shader.uniforms.uProjInvMat = { value: projectorUniforms.uProjInvMat.value.slice(0, slotCap) };
+      shader.uniforms.uShadowMat  = { value: projectorUniforms.uShadowMat.value.slice(0, slotCap) };
+      shader.uniforms.uProjPos    = { value: projectorUniforms.uProjPos.value.slice(0, slotCap) };
+      shader.uniforms.uProjParams = { value: projectorUniforms.uProjParams.value.slice(0, slotCap) };
+      shader.uniforms.uProjCone   = { value: projectorUniforms.uProjCone.value.slice(0, slotCap) };
+    } else {
+      shader.uniforms.uProjData   = projectorUniforms.uProjData;
+    }
 
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-#define MAX_MH660_PROJ ${slotCap}
-uniform sampler2D uOpticalAtlas;
-uniform sampler2D uShadowAtlas;
-uniform sampler2D uProjData;
-uniform int uProjCount;
-uniform float uShadowTexel;
-uniform float uShadowsOn;
-varying vec3 vProjWorldPos;
-varying vec3 vProjWorldNormal;
-
+    const uniformsDecl = useUniformArrays
+      ? `uniform mat4 uProjInvMat[MAX_MH660_PROJ];
+uniform mat4 uShadowMat[MAX_MH660_PROJ];
+uniform vec3 uProjPos[MAX_MH660_PROJ];
+uniform vec4 uProjParams[MAX_MH660_PROJ];
+uniform vec2 uProjCone[MAX_MH660_PROJ];`
+      : `uniform sampler2D uProjData;
 vec4 mh660FetchProj(int row, int col) {
   return texture2D(uProjData, vec2((float(col) + 0.5) * 0.0625, (float(row) + 0.5) * 0.0625));
-}
+}`;
 
-float mh660SampleShadow(vec2 atlasUv, float refZ, float bias) {
-  vec3 _enc = texture2D(uShadowAtlas, atlasUv).rgb;
-  float _normZ = _enc.r + _enc.g / 255.0 + _enc.b / 65025.0;
-  if (_normZ > 0.995) return 1.0;
-  float _blockerZ = _normZ * ${SHADOW_FAR.toFixed(1)};
-  return (refZ - bias <= _blockerZ) ? 1.0 : 0.0;
-}`
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-{
-  vec3 _pN = normalize( vProjWorldNormal );
-  vec3 _projAccum = vec3( 0.0 );
-  for ( int i = 0; i < MAX_MH660_PROJ; i++ ) {
-    if ( i >= uProjCount ) break;
-    vec4 _posInt = mh660FetchProj( i, 8 );
+    const shadowBlock = useSoftPcf
+      ? `float _step = uShadowTexel * _invG;
+          float _bias = mix( 0.055, 0.018, _ndotl );
+          _shadow = mh660SampleShadow( _aUv, _sp.w, _bias ) * 0.28;
+          _shadow += mh660SampleShadow( clamp( _aUv + vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv - vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv + vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          _shadow += mh660SampleShadow( clamp( _aUv - vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;`
+      : `float _bias = mix( 0.055, 0.018, _ndotl );
+          _shadow = mh660SampleShadow( _aUv, _sp.w, _bias );`;
+
+    const loopBody = useUniformArrays
+      ? `    float _pInt = uProjParams[i].x;
+    if ( _pInt <= 0.001 ) continue;
+
+    vec4 _pLocal = uProjInvMat[i] * vec4( vProjWorldPos, 1.0 );
+    float _pz = _pLocal.z;
+    if ( _pz <= 0.05 || _pz > uProjCone[i].y ) continue;
+
+    float _rAtZ = ${FIXTURE_BEAM_R0.toFixed(3)} + _pz * uProjCone[i].x;
+    vec2 _localUv = ( _pLocal.xy / ( 2.0 * _rAtZ ) ) + 0.5;
+    if ( _localUv.x < 0.0 || _localUv.x > 1.0 || _localUv.y < 0.0 || _localUv.y > 1.0 ) continue;
+
+    vec3 _toL = uProjPos[i] - vProjWorldPos;
+    float _dist2 = dot( _toL, _toL );
+    float _dist = sqrt( max( _dist2, 1e-4 ) );
+    float _ndotl = max( 0.0, dot( _pN, _toL / _dist ) );
+    if ( _ndotl <= 0.001 ) continue;
+
+    float _shadow = 1.0;
+    if ( uShadowsOn > 0.5 ) {
+      vec4 _sp = uShadowMat[i] * vec4( vProjWorldPos, 1.0 );
+      if ( _sp.w > 0.12 ) {
+        vec2 _sUv = ( _sp.xy / _sp.w ) * 0.5 + 0.5;
+        if ( _sUv.x > 0.004 && _sUv.x < 0.996 && _sUv.y > 0.004 && _sUv.y < 0.996 ) {
+          float _invG = uProjParams[i].w;
+          vec2 _tileBase = uProjParams[i].yz * _invG;
+          vec2 _tMin = _tileBase + vec2( 0.004 * _invG );
+          vec2 _tMax = _tileBase + vec2( 0.996 * _invG );
+          vec2 _aUv = _tileBase + _sUv * _invG;
+          ${shadowBlock}
+        }
+      }
+    }
+    if ( _shadow <= 0.001 ) continue;
+
+    _localUv.y = 1.0 - _localUv.y;
+    vec2 _atlasUv = ( uProjParams[i].yz + clamp( _localUv, 0.002, 0.998 ) ) * uProjParams[i].w;`
+      : `    vec4 _posInt = mh660FetchProj( i, 8 );
     float _pInt = _posInt.w;
     if ( _pInt <= 0.001 ) continue;
 
@@ -653,20 +682,65 @@ float mh660SampleShadow(vec2 atlasUv, float refZ, float bias) {
           vec2 _tMin = _tileBase + vec2( 0.004 * _invG );
           vec2 _tMax = _tileBase + vec2( 0.996 * _invG );
           vec2 _aUv = _tileBase + _sUv * _invG;
-          float _step = uShadowTexel * _invG;
-          float _bias = mix( 0.055, 0.018, _ndotl );
-          _shadow = mh660SampleShadow( _aUv, _sp.w, _bias ) * 0.28;
-          _shadow += mh660SampleShadow( clamp( _aUv + vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
-          _shadow += mh660SampleShadow( clamp( _aUv - vec2( _step, 0.0 ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
-          _shadow += mh660SampleShadow( clamp( _aUv + vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
-          _shadow += mh660SampleShadow( clamp( _aUv - vec2( 0.0, _step ), _tMin, _tMax ), _sp.w, _bias ) * 0.18;
+          ${shadowBlock}
         }
       }
     }
     if ( _shadow <= 0.001 ) continue;
 
     _localUv.y = 1.0 - _localUv.y;
-    vec2 _atlasUv = ( _tileTan.xy + clamp( _localUv, 0.002, 0.998 ) ) * _tileTan.z;
+    vec2 _atlasUv = ( _tileTan.xy + clamp( _localUv, 0.002, 0.998 ) ) * _tileTan.z;`;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vProjWorldPos;
+varying vec3 vProjWorldNormal;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 _projWp = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  _projWp = instanceMatrix * _projWp;
+#endif
+_projWp = modelMatrix * _projWp;
+vProjWorldPos = _projWp.xyz;
+vProjWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+#define MAX_MH660_PROJ ${slotCap}
+uniform sampler2D uOpticalAtlas;
+uniform sampler2D uShadowAtlas;
+uniform int uProjCount;
+uniform float uShadowTexel;
+uniform float uShadowsOn;
+${uniformsDecl}
+varying vec3 vProjWorldPos;
+varying vec3 vProjWorldNormal;
+
+float mh660SampleShadow(vec2 atlasUv, float refZ, float bias) {
+  vec3 _enc = texture2D(uShadowAtlas, atlasUv).rgb;
+  float _normZ = _enc.r + _enc.g / 255.0 + _enc.b / 65025.0;
+  if (_normZ > 0.995) return 1.0;
+  float _blockerZ = _normZ * ${SHADOW_FAR.toFixed(1)};
+  return (refZ - bias <= _blockerZ) ? 1.0 : 0.0;
+}`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+{
+  vec3 _pN = normalize( vProjWorldNormal );
+  vec3 _projAccum = vec3( 0.0 );
+  for ( int i = 0; i < MAX_MH660_PROJ; i++ ) {
+    if ( i >= uProjCount ) break;
+${loopBody}
     vec3 _pCol = texture2D( uOpticalAtlas, _atlasUv ).rgb;
     vec3 _pLin = _pCol * _pCol;
     float _distAtten = 1.0 / ( 0.65 + 0.025 * _dist2 );
@@ -1185,7 +1259,11 @@ export function initThreeJS() {
   stage.camera.layers.enable(2);
 
   stage.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  stage.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const glCtx = typeof stage.renderer.getContext === 'function' ? stage.renderer.getContext() : null;
+  if (glCtx && glCtx.MAX_FRAGMENT_UNIFORM_VECTORS) {
+    gpuMaxFragUniformVecs = glCtx.getParameter(glCtx.MAX_FRAGMENT_UNIFORM_VECTORS) || 1024;
+  }
+  stage.renderer.setPixelRatio(getEffectivePixelRatio());
   stage.renderer.setSize(container.clientWidth, container.clientHeight);
   stage.renderer.toneMapping = THREE.ACESFilmicToneMapping;
   stage.renderer.toneMappingExposure = state.sim.exposure;
@@ -1446,7 +1524,14 @@ function buildHazeParticles() {
 }
 
 export function applySimulationVisuals() {
-  if (stage.renderer) stage.renderer.toneMappingExposure = state.sim.exposure;
+  if (stage.renderer) {
+    stage.renderer.toneMappingExposure = state.sim.exposure;
+    const targetPr = getEffectivePixelRatio();
+    if (typeof stage.renderer.getPixelRatio === 'function' && stage.renderer.getPixelRatio() !== targetPr) {
+      stage.renderer.setPixelRatio(targetPr);
+      stage.renderer.setSize(lastCssW, lastCssH, false);
+    }
+  }
   const steps = Math.round(state.sim.volumetricSteps);
   const jitter = state.sim.volumetricJitter ? 1.0 : 0.0;
   const shadowsOn = state.sim.shadowsOn ? 1.0 : 0.0;
@@ -1497,7 +1582,7 @@ export function renderStage() {
 
   const useTurbo = Boolean(state.sim.volumetricHalfRes && volRT);
   const targetScale = useTurbo ? 0.65 : 1.0;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = getEffectivePixelRatio();
   let fullW = Math.max(2, Math.floor(lastCssW * dpr));
   let fullH = Math.max(2, Math.floor(lastCssH * dpr));
   if (typeof renderer.getDrawingBufferSize === 'function') {

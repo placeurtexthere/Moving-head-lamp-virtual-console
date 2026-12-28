@@ -97,6 +97,7 @@ export const DEFAULT_SIM_CONFIG = {
   volumetricJitter: true,  // Interleaved Gradient Noise gentle ray-march dithering
   volumetricHalfRes: false,// Optional 0.65x turbo volumetric buffer for 8-16 lamp rigs
   shadowsOn: true,         // Dirty-flag cached 256x256/tile Shadow Atlas (projection + god rays)
+  retinaDpr: true,         // Optional Retina 2x DPR (disable for 1x FPS boost on 8-16 lamp rigs)
   lensGlare: 1.0,          // Camera-angle objective lens glare intensity (0..2)
   exposure: 1.05,          // renderer ACES tone mapping exposure
 
