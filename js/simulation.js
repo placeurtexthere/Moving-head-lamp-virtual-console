@@ -11,6 +11,7 @@ import {
 import { renderFixtureOpticalTile, getAtlasTile, opticalAtlas } from './optics.js';
 import {
   stage, projectorUniforms, updateFreeCamera, shadowAtlas, renderFixtureShadowTile,
+  updateProjectorData, clearProjectorData,
   FIXTURE_LENS_Z, FIXTURE_BEAM_R0, FIXTURE_INTERNAL_OPTICS
 } from './stage3d.js';
 import { updateEZNDDisplay } from './eznd21.js';
@@ -158,6 +159,7 @@ export function updateSimulation(dt) {
       const fx = fixtures[i];
       const m = fx.mesh3d;
       projectorUniforms.uProjParams.value[i].x = 0;
+      clearProjectorData(i);
       if (m) {
         m.beamMesh.visible = false;
         if (m.glareSprite) m.glareSprite.visible = false;
@@ -476,6 +478,7 @@ export function updateSimulation(dt) {
     projectorUniforms.uProjPos.value[i].copy(tmpOrigin);
     projectorUniforms.uProjParams.value[i].set(projIntensity, tile.col, tile.row, tile.invGrid);
     projectorUniforms.uProjCone.value[i].set(tanA, 45.0);
+    updateProjectorData(i, projectorUniforms.uProjInvMat.value[i], tmpOrigin, projIntensity, tile.col, tile.row, tile.invGrid, tanA, 45.0);
 
     // Update Volumetric Ray-Marched Gobo Beam Cone for fixture i
     const visibleBeam = effOut > 0.005;
